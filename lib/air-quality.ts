@@ -160,6 +160,8 @@ export async function fetchAirQuality(
       longitude: lon.toString(),
       hourly: 'pm10,pm2_5,ozone,nitrogen_dioxide,sulphur_dioxide,carbon_monoxide',
       timezone: 'GMT',
+      // Include history so the current local hour is covered before 00:00 UTC (11:00 AEDT)
+      past_days: '1',
       forecast_days: '3',
       domains: 'cams_global'
     })

@@ -135,9 +135,12 @@ export default function TodayPage() {
     // Get model IDs for legend display
     const modelIds = successfulModels.map(m => m.modelName) as WeatherModelId[]
 
-    // Use first successful model's time array as reference
+    // Use first successful model's time array as reference, starting at the current hour.
+    // BOM already starts there; Open-Meteo models include past_days history, so this keeps
+    // index 0 ("NOW") correct even if BOM fails and another model becomes the reference.
     const refModel = successfulModels[0]
-    const times = refModel.times
+    const currentHourEpoch = Math.floor(Date.now() / 3600000) * 3600000
+    const times = refModel.times.filter(t => new Date(t).getTime() >= currentHourEpoch)
 
     // Extended to 48 hours for scrollable forecast
     const maxHours = 48
@@ -181,6 +184,8 @@ export default function TodayPage() {
         const cloudCoverValues: number[] = []
         const apparentTempValues: number[] = []
         const precipProbValues: number[] = []
+        let bomSolarRad = NaN
+        let bomCloudCover = NaN
 
         successfulModels.forEach((model, modelIdx) => {
           // Look up this model's index for the target timestamp
@@ -197,9 +202,22 @@ export default function TodayPage() {
             if (model.modelName !== 'bom_access') {
               solarRadValues.push(model.solarRadiation[modelIndex])
               cloudCoverValues.push(model.cloudCover[modelIndex])
+            } else {
+              bomSolarRad = model.solarRadiation[modelIndex]
+              bomCloudCover = model.cloudCover[modelIndex]
             }
           }
         })
+
+        // Safety net: fall back to BOM's blended solar/cloud when no model-specific value
+        // covers this hour (e.g. a model run lagging), otherwise solar averages to NaN and
+        // takes WBGT with it.
+        if (!solarRadValues.some(v => !isNaN(v)) && !isNaN(bomSolarRad)) {
+          solarRadValues.push(bomSolarRad)
+        }
+        if (!cloudCoverValues.some(v => !isNaN(v)) && !isNaN(bomCloudCover)) {
+          cloudCoverValues.push(bomCloudCover)
+        }
 
         // Helper to calculate average, filtering out NaN values
         const safeAvg = (arr: number[]) => {
@@ -333,11 +351,13 @@ export default function TodayPage() {
       } else {
         // SINGLE MODEL (BOM): Use values directly
         const model = successfulModels[0]
+        // times were filtered to start at the current hour, so map back to the model's own index
+        const mi = modelTimeMaps[0].get(targetEpoch) ?? idx
         const params: WBGTParams = {
-          temperature: model.temperature[idx],
-          relativeHumidity: model.humidity[idx],
-          windSpeed: model.windSpeed[idx],
-          solarRadiation: model.solarRadiation[idx],
+          temperature: model.temperature[mi],
+          relativeHumidity: model.humidity[mi],
+          windSpeed: model.windSpeed[mi],
+          solarRadiation: model.solarRadiation[mi],
           latitude: location.lat,
           longitude: location.lon,
           timestamp: new Date(time),
@@ -347,23 +367,23 @@ export default function TodayPage() {
         // Calculate dew point
         const a = 17.27
         const b = 237.7
-        const alpha = (a * model.temperature[idx]) / (b + model.temperature[idx]) + Math.log(model.humidity[idx] / 100)
+        const alpha = (a * model.temperature[mi]) / (b + model.temperature[mi]) + Math.log(model.humidity[mi] / 100)
         const dewPoint = (b * alpha) / (a - alpha)
 
         return {
           wbgt: wbgtResult.wbgt,
-          temperature: model.temperature[idx],
-          humidity: model.humidity[idx],
+          temperature: model.temperature[mi],
+          humidity: model.humidity[mi],
           timestamp: time,
           localTimestamp: time,
-          wind_speed_ms: model.windSpeed[idx],
-          solar_radiation: model.solarRadiation[idx],
-          uv_index: model.uvIndex[idx],
+          wind_speed_ms: model.windSpeed[mi],
+          solar_radiation: model.solarRadiation[mi],
+          uv_index: model.uvIndex[mi],
           dew_point: dewPoint,
-          cloud_cover: model.cloudCover[idx],
+          cloud_cover: model.cloudCover[mi],
           esi: 0,
-          apparent_temp: model.apparentTemp[idx],
-          rain_chance: model.precipitationProbability[idx] ?? 0,
+          apparent_temp: model.apparentTemp[mi],
+          rain_chance: model.precipitationProbability[mi] ?? 0,
         } as WeatherForecast
       }
     })

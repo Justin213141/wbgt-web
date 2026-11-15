@@ -208,7 +208,7 @@ export function HourlyStrip({ data, maxHours = 48, wbgtRange, ranges, multiModel
                 <div
                   key={group.date}
                   className="flex-shrink-0 bg-gray-100 border-r border-gray-200 last:border-r-0"
-                  style={{ width: `${group.count * 56}px` }}
+                  style={{ width: `${group.count * 3.5}rem` }}
                 >
                   <div className="h-6 flex items-center justify-center text-xs font-semibold text-gray-700">
                     {group.label}

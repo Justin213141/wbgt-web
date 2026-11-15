@@ -96,12 +96,24 @@ export default function FuturePage() {
     if (successfulModels.length === 0) return { forecast: [] as WeatherForecast[], activeModels: [] as WeatherModelId[], wbgtRange: null, rainRange: null, cloudRange: null }
 
     const modelIds = successfulModels.map(m => m.modelName) as WeatherModelId[]
+    // Reference times start at the current hour (Open-Meteo models include past_days history)
     const refModel = successfulModels[0]
-    const times = refModel.times
+    const currentHourEpoch = Math.floor(Date.now() / 3600000) * 3600000
+    const times = refModel.times.filter(t => new Date(t).getTime() >= currentHourEpoch)
 
     // Extended to 48 hours
     const maxHours = 48
     const limitedTimes = times.slice(0, maxHours)
+
+    // Align models by timestamp, not array index: BOM starts at the current hour while
+    // Open-Meteo models start at 00:00 UTC of the previous day
+    const modelTimeMaps = successfulModels.map(model => {
+      const timeMap = new Map<number, number>()
+      model.times.forEach((t, i) => {
+        timeMap.set(Math.round(new Date(t).getTime() / 3600000) * 3600000, i)
+      })
+      return timeMap
+    })
 
     // Arrays to collect range data when multimodel
     const wbgtRangeData: { min: number; max: number }[] = []
@@ -109,6 +121,8 @@ export default function FuturePage() {
     const cloudRangeData: { min: number; max: number }[] = []
 
     const forecastData: WeatherForecast[] = limitedTimes.map((time, idx) => {
+      const targetEpoch = Math.round(new Date(time).getTime() / 3600000) * 3600000
+
       if (multiModelEnabled && successfulModels.length > 1) {
         // MULTIMODEL: Average input variables, then calculate WBGT
         const tempValues: number[] = []
@@ -120,19 +134,20 @@ export default function FuturePage() {
         const apparentTempValues: number[] = []
         const precipProbValues: number[] = []
 
-        successfulModels.forEach(model => {
-          if (idx < model.times.length) {
-            tempValues.push(model.temperature[idx])
-            humidityValues.push(model.humidity[idx])
-            windSpeedValues.push(model.windSpeed[idx])
-            uvIndexValues.push(model.uvIndex[idx])
-            apparentTempValues.push(model.apparentTemp[idx])
-            precipProbValues.push(model.precipitationProbability[idx])
+        successfulModels.forEach((model, modelIdx) => {
+          const mi = modelTimeMaps[modelIdx].get(targetEpoch)
+          if (mi !== undefined) {
+            tempValues.push(model.temperature[mi])
+            humidityValues.push(model.humidity[mi])
+            windSpeedValues.push(model.windSpeed[mi])
+            uvIndexValues.push(model.uvIndex[mi])
+            apparentTempValues.push(model.apparentTemp[mi])
+            precipProbValues.push(model.precipitationProbability[mi])
             // Skip BOM for solar/cloud - BOM uses Open-Meteo default blend, not model-specific data
             // Only include ECMWF and GFS which have their own model-specific values
             if (model.modelName !== 'bom_access') {
-              solarRadValues.push(model.solarRadiation[idx])
-              cloudCoverValues.push(model.cloudCover[idx])
+              solarRadValues.push(model.solarRadiation[mi])
+              cloudCoverValues.push(model.cloudCover[mi])
             }
           }
         })
@@ -168,13 +183,14 @@ export default function FuturePage() {
 
         // Also calculate WBGT for each model to get range
         const modelWbgts: number[] = []
-        successfulModels.forEach(model => {
-          if (idx < model.times.length) {
+        successfulModels.forEach((model, modelIdx) => {
+          const mi = modelTimeMaps[modelIdx].get(targetEpoch)
+          if (mi !== undefined) {
             const modelParams: WBGTParams = {
-              temperature: model.temperature[idx],
-              relativeHumidity: model.humidity[idx],
-              windSpeed: model.windSpeed[idx],
-              solarRadiation: model.solarRadiation[idx],
+              temperature: model.temperature[mi],
+              relativeHumidity: model.humidity[mi],
+              windSpeed: model.windSpeed[mi],
+              solarRadiation: model.solarRadiation[mi],
               latitude: location.lat,
               longitude: location.lon,
               timestamp: new Date(time),
@@ -228,11 +244,12 @@ export default function FuturePage() {
       } else {
         // SINGLE MODEL (BOM): Use values directly
         const model = successfulModels[0]
+        const mi = modelTimeMaps[0].get(targetEpoch) ?? idx
         const params: WBGTParams = {
-          temperature: model.temperature[idx],
-          relativeHumidity: model.humidity[idx],
-          windSpeed: model.windSpeed[idx],
-          solarRadiation: model.solarRadiation[idx],
+          temperature: model.temperature[mi],
+          relativeHumidity: model.humidity[mi],
+          windSpeed: model.windSpeed[mi],
+          solarRadiation: model.solarRadiation[mi],
           latitude: location.lat,
           longitude: location.lon,
           timestamp: new Date(time),
@@ -242,23 +259,23 @@ export default function FuturePage() {
         // Calculate dew point
         const a = 17.27
         const b = 237.7
-        const alpha = (a * model.temperature[idx]) / (b + model.temperature[idx]) + Math.log(model.humidity[idx] / 100)
+        const alpha = (a * model.temperature[mi]) / (b + model.temperature[mi]) + Math.log(model.humidity[mi] / 100)
         const dewPoint = (b * alpha) / (a - alpha)
 
         return {
           wbgt: wbgtResult.wbgt,
-          temperature: model.temperature[idx],
-          humidity: model.humidity[idx],
+          temperature: model.temperature[mi],
+          humidity: model.humidity[mi],
           timestamp: time,
           localTimestamp: time,
-          wind_speed_ms: model.windSpeed[idx],
-          solar_radiation: model.solarRadiation[idx],
-          uv_index: model.uvIndex[idx],
+          wind_speed_ms: model.windSpeed[mi],
+          solar_radiation: model.solarRadiation[mi],
+          uv_index: model.uvIndex[mi],
           dew_point: dewPoint,
-          cloud_cover: model.cloudCover[idx],
+          cloud_cover: model.cloudCover[mi],
           esi: 0,
-          apparent_temp: model.apparentTemp[idx],
-          rain_chance: model.precipitationProbability[idx] ?? 0,
+          apparent_temp: model.apparentTemp[mi],
+          rain_chance: model.precipitationProbability[mi] ?? 0,
         } as WeatherForecast
       }
     })

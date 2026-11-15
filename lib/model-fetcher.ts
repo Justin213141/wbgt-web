@@ -250,7 +250,10 @@ function buildOpenMeteoUrl(modelName: ModelName, lat: number, lon: number): stri
       'cloud_cover',
       'precipitation_probability'
     ].join(','),
-    timezone: 'GMT'
+    timezone: 'GMT',
+    // Without history the series starts at 00:00 UTC (11:00 AEDT), so BOM's current hour
+    // has no match before 11am local time and multimodel solar/cloud/WBGT become NaN
+    past_days: '1'
   })
 
   return `${MODEL_CONFIGS[modelName].endpoint}?${params.toString()}`
