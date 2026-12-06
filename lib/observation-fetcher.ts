@@ -443,6 +443,12 @@ function stripTimezoneOffset(time: string): string {
 /**
  * Look up solar radiation values from the map, handling timezone offset differences
  * BOM returns timestamps with timezone offset (+11:00), satellite API returns without
+ * 
+ * Timestamp format examples:
+ * - BOM: "2026-01-14T16:00:00+11:00" or "2026-01-14T16:30:00+11:00"
+ * - Satellite API: "2026-01-14T16:00" (no seconds, no timezone)
+ * 
+ * For irregular timestamps (e.g., 17:54, 17:07), we interpolate between adjacent hourly values
  */
 function lookupSolarRadiation(
   solarMap: Map<string, SolarRadiationValues>,
@@ -457,15 +463,74 @@ function lookupSolarRadiation(
   solar = solarMap.get(timeNoTz)
   if (solar) return solar
 
-  // Try without seconds (HH:MM format)
-  const timeShort = timeNoTz.replace(/:00$/, '').replace(/:00:00$/, ':00')
-  solar = solarMap.get(timeShort)
-  if (solar) return solar
-
-  // Try with seconds added
-  if (!timeNoTz.match(/:\d{2}:\d{2}$/)) {
-    solar = solarMap.get(`${timeNoTz}:00`)
+  // If we have seconds (HH:MM:SS format), try without them (HH:MM format)
+  // e.g., "2026-01-14T16:00:00" -> "2026-01-14T16:00"
+  if (timeNoTz.match(/T\d{2}:\d{2}:\d{2}$/)) {
+    const timeNoSeconds = timeNoTz.slice(0, -3)  // Remove last ":SS"
+    solar = solarMap.get(timeNoSeconds)
     if (solar) return solar
+  }
+
+  // If we don't have seconds (HH:MM format), try with them (HH:MM:SS format)
+  // e.g., "2026-01-14T16:00" -> "2026-01-14T16:00:00"
+  if (timeNoTz.match(/T\d{2}:\d{2}$/) && !timeNoTz.match(/T\d{2}:\d{2}:\d{2}$/)) {
+    const timeWithSeconds = `${timeNoTz}:00`
+    solar = solarMap.get(timeWithSeconds)
+    if (solar) return solar
+  }
+
+  // For irregular timestamps (not on the hour), try interpolating from adjacent hourly values
+  // Extract minutes to determine if we need interpolation
+  const minuteMatch = timeNoTz.match(/T(\d{2}):(\d{2})/)
+  if (minuteMatch) {
+    const hour = parseInt(minuteMatch[1], 10)
+    const minute = parseInt(minuteMatch[2], 10)
+
+    // Only interpolate if not on the hour (minute !== 0)
+    if (minute !== 0) {
+      // Build the current hour timestamp (floor)
+      const datePrefix = timeNoTz.split('T')[0]
+      const currentHourStr = hour.toString().padStart(2, '0')
+      const nextHour = (hour + 1) % 24
+      const nextHourStr = nextHour.toString().padStart(2, '0')
+
+      // Handle day rollover for next hour
+      let nextDatePrefix = datePrefix
+      if (nextHour === 0) {
+        const dateParts = datePrefix.split('-')
+        const d = new Date(parseInt(dateParts[0]), parseInt(dateParts[1]) - 1, parseInt(dateParts[2]))
+        d.setDate(d.getDate() + 1)
+        nextDatePrefix = `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${d.getDate().toString().padStart(2, '0')}`
+      }
+
+      // Try various formats for current hour
+      const currentHourTime = `${datePrefix}T${currentHourStr}:00`
+      const currentHourTimeWithSeconds = `${datePrefix}T${currentHourStr}:00:00`
+      const currentSolar = solarMap.get(currentHourTime) || solarMap.get(currentHourTimeWithSeconds)
+
+      // Try various formats for next hour
+      const nextHourTime = `${nextDatePrefix}T${nextHourStr}:00`
+      const nextHourTimeWithSeconds = `${nextDatePrefix}T${nextHourStr}:00:00`
+      const nextSolar = solarMap.get(nextHourTime) || solarMap.get(nextHourTimeWithSeconds)
+
+      // Interpolate if we have both hours
+      if (currentSolar && nextSolar && !isNaN(currentSolar.shortwave) && !isNaN(nextSolar.shortwave)) {
+        const fraction = minute / 60
+        return {
+          shortwave: currentSolar.shortwave + (nextSolar.shortwave - currentSolar.shortwave) * fraction,
+          direct: currentSolar.direct + (nextSolar.direct - currentSolar.direct) * fraction,
+          diffuse: currentSolar.diffuse + (nextSolar.diffuse - currentSolar.diffuse) * fraction
+        }
+      }
+
+      // If we only have one, use it (prefer current hour for past minutes, closer one otherwise)
+      if (currentSolar && !isNaN(currentSolar.shortwave)) {
+        return currentSolar
+      }
+      if (nextSolar && !isNaN(nextSolar.shortwave)) {
+        return nextSolar
+      }
+    }
   }
 
   return { shortwave: NaN, direct: NaN, diffuse: NaN }
