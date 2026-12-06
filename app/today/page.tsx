@@ -525,15 +525,15 @@ export default function TodayPage() {
         return dateB.getTime() - dateA.getTime()
       })
 
-      // Only use the most recent observation if it's fresh (within last 3 hours)
+      // Use the newest observation that is not in the future (fallback sources can
+      // include forecast hours), and only if it's fresh (within last 3 hours).
       // Otherwise, fall back to forecast data which is more current
-      const mostRecent = sorted[0]
-      const mostRecentTime = parseApiDate(mostRecent.timestamp || mostRecent.localTimestamp || "")
       const now = new Date()
-      const ageHours = (now.getTime() - mostRecentTime.getTime()) / (1000 * 60 * 60)
+      const ageHoursOf = (obs: WeatherObservation) =>
+        (now.getTime() - parseApiDate(obs.timestamp || obs.localTimestamp || "").getTime()) / (1000 * 60 * 60)
+      const mostRecent = sorted.find(obs => ageHoursOf(obs) > -0.25)
 
-      // Use observation only if it's less than 3 hours old
-      if (ageHours < 3) {
+      if (mostRecent && ageHoursOf(mostRecent) < 3) {
         currentData = mostRecent
       }
       // If observation is stale, currentData remains null and we'll use forecast data instead

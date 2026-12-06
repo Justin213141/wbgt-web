@@ -116,7 +116,9 @@ function buildBomObservationsUrl(lat: number, lon: number): string {
 
 /**
  * OpenMeteo forecast API for same-day observations
- * Uses past_days=2, forecast_days=1 to get recent data
+ * Uses past_hours=48 and forecast_hours=1 so the series ends at the current hour.
+ * (forecast_days=1 would include every remaining hour of today, and the newest
+ * of those future hours would then be treated as the current observation.)
  */
 function buildOpenMeteoForecastUrl(lat: number, lon: number): string {
   const params = new URLSearchParams({
@@ -124,8 +126,8 @@ function buildOpenMeteoForecastUrl(lat: number, lon: number): string {
     longitude: lon.toString(),
     hourly: 'temperature_2m,relative_humidity_2m,dew_point_2m,surface_pressure,wind_speed_10m',
     timezone: 'auto',
-    past_days: '2',
-    forecast_days: '1'
+    past_hours: '48',
+    forecast_hours: '1'
   })
   return `https://api.open-meteo.com/v1/forecast?${params.toString()}`
 }
@@ -170,8 +172,8 @@ function buildOpenMeteoSolarForecastUrl(lat: number, lon: number): string {
     longitude: lon.toString(),
     hourly: 'shortwave_radiation_instant,direct_radiation_instant,diffuse_radiation_instant',
     timezone: 'auto',
-    past_days: '2',
-    forecast_days: '1'
+    past_hours: '48',
+    forecast_hours: '1'
   })
   return `https://api.open-meteo.com/v1/forecast?${params.toString()}`
 }
@@ -199,7 +201,7 @@ function buildOpenMeteoSolarArchiveUrl(lat: number, lon: number, startDate: stri
  * Fetch BOM observations using coordinates
  * The bom-forecast worker finds the nearest station automatically
  */
-async function fetchBomObservations(lat: number, lon: number): Promise<BomObservationsResponse | null> {
+async function fetchBomObservations(lat: number, lon: number, attempt: number = 1): Promise<BomObservationsResponse | null> {
   const url = buildBomObservationsUrl(lat, lon)
 
   try {
@@ -210,7 +212,13 @@ async function fetchBomObservations(lat: number, lon: number): Promise<BomObserv
     })
 
     if (!response.ok) {
-      console.warn(`BOM observations failed: HTTP ${response.status}`)
+      console.warn(`BOM observations failed: HTTP ${response.status} (attempt ${attempt})`)
+      // The worker intermittently returns 5xx; one retry avoids falling back to
+      // modelled OpenMeteo data for a transient upstream error
+      if (response.status >= 500 && attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        return fetchBomObservations(lat, lon, attempt + 1)
+      }
       return null
     }
 
