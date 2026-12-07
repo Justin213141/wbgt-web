@@ -125,6 +125,7 @@ function buildOpenMeteoForecastUrl(lat: number, lon: number): string {
     latitude: lat.toString(),
     longitude: lon.toString(),
     hourly: 'temperature_2m,relative_humidity_2m,dew_point_2m,surface_pressure,wind_speed_10m',
+    wind_speed_unit: 'ms',  // Default is km/h; the rest of the pipeline (and BOM) uses m/s
     timezone: 'auto',
     past_hours: '48',
     forecast_hours: '1'
@@ -142,6 +143,7 @@ function buildOpenMeteoArchiveUrl(lat: number, lon: number, startDate: string, e
     start_date: startDate,
     end_date: endDate,
     hourly: 'temperature_2m,dew_point_2m,relative_humidity_2m,surface_pressure,wind_speed_10m',
+    wind_speed_unit: 'ms',  // Default is km/h; the rest of the pipeline (and BOM) uses m/s
     timezone: 'auto'
   })
   return `https://archive-api.open-meteo.com/v1/archive?${params.toString()}`
@@ -213,10 +215,11 @@ async function fetchBomObservations(lat: number, lon: number, attempt: number = 
 
     if (!response.ok) {
       console.warn(`BOM observations failed: HTTP ${response.status} (attempt ${attempt})`)
-      // The worker intermittently returns 5xx; one retry avoids falling back to
-      // modelled OpenMeteo data for a transient upstream error
-      if (response.status >= 500 && attempt < 2) {
-        await new Promise(resolve => setTimeout(resolve, 1000))
+      // The worker intermittently returns 5xx (BOM upstream answers 403 to some
+      // requests, sometimes several in a row); retry with backoff before falling
+      // back to modelled OpenMeteo data
+      if (response.status >= 500 && attempt < 3) {
+        await new Promise(resolve => setTimeout(resolve, 1000 * attempt))
         return fetchBomObservations(lat, lon, attempt + 1)
       }
       return null
