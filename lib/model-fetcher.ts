@@ -587,6 +587,84 @@ export async function fetchAllModels(
 }
 
 // ============================================================================
+// BOM Fallback
+// ============================================================================
+
+/**
+ * Fetch ECMWF as a stand-in for BOM. ECMWF IFS returns no uv_index from Open-Meteo,
+ * so GFS is fetched alongside and its UV values fill the gaps by timestamp.
+ */
+async function fetchBomFallback(lat: number, lon: number): Promise<ModelFetchResult> {
+  const startTime = Date.now()
+  const [ecmwf, gfs] = await Promise.allSettled([
+    fetchSingleModel('ecmwf_ifs', lat, lon),
+    fetchSingleModel('gfs_seamless', lat, lon)
+  ])
+
+  if (ecmwf.status === 'rejected') {
+    // ECMWF unavailable: GFS alone is still better than no forecast
+    if (gfs.status === 'fulfilled') {
+      return { modelName: 'gfs_seamless', status: 'success', data: gfs.value, fetchTimeMs: Date.now() - startTime }
+    }
+    return { modelName: 'ecmwf_ifs', status: 'error', error: ecmwf.reason?.message || 'Fallback failed', fetchTimeMs: Date.now() - startTime }
+  }
+
+  const data = ecmwf.value
+  if (gfs.status === 'fulfilled') {
+    const gfsUv = new Map<string, number>()
+    gfs.value.times.forEach((t, i) => gfsUv.set(t, gfs.value.uvIndex[i]))
+    data.uvIndex = data.uvIndex.map((v, i) =>
+      v === null || v === undefined || isNaN(v) ? (gfsUv.get(data.times[i]) ?? v) : v
+    )
+  }
+  return { modelName: 'ecmwf_ifs', status: 'success', data, fetchTimeMs: Date.now() - startTime }
+}
+
+/**
+ * fetchAllModels, plus recovery when the BOM forecast fails.
+ *
+ * BOM's forecast API sometimes rejects the worker's requests (HTTP 403 upstream, surfaced
+ * as 500) and in December 2026 rejected all of them. In single-model mode BOM is the only
+ * model fetched, so a failure left the Today/Future pages with no forecast at all.
+ *
+ * When BOM fails, retry it once and fetch the ECMWF fallback concurrently, so a lasting
+ * outage costs no extra wait. A successful retry wins. The fallback is only added when no
+ * other model succeeded (in multimodel mode ECMWF/GFS already cover for BOM).
+ * The BOM error result is kept so callers can tell the user BOM is unavailable.
+ */
+export async function fetchModelsWithBomFallback(
+  lat: number,
+  lon: number,
+  enabledModels: ModelName[]
+): Promise<ModelFetchResult[]> {
+  const results = await fetchAllModels(lat, lon, enabledModels)
+  const bomIndex = results.findIndex(r => r.modelName === 'bom_access' && r.status === 'error')
+  if (bomIndex === -1) return results
+
+  const needsFallback = getSuccessfulModels(results).length === 0
+  const retryPromise = new Promise(resolve => setTimeout(resolve, 1000))
+    .then(() => fetchAllModels(lat, lon, ['bom_access']))
+    .then(r => r[0])
+  const fallbackPromise = needsFallback ? fetchBomFallback(lat, lon) : null
+
+  const retry = await retryPromise
+  if (retry.status === 'success') {
+    const updated = [...results]
+    updated[bomIndex] = retry
+    return updated
+  }
+
+  if (!fallbackPromise) return results
+  const fallback = await fallbackPromise
+  return [...results, fallback]
+}
+
+/** True when BOM was requested but failed, so displayed forecasts come from another model. */
+export function isBomUnavailable(results: ModelFetchResult[] | undefined): boolean {
+  return !!results?.some(r => r.modelName === 'bom_access' && r.status === 'error')
+}
+
+// ============================================================================
 // Utility Functions
 // ============================================================================
 

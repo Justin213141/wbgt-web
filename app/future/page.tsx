@@ -6,7 +6,8 @@ import { HourlyForecastTable } from "@/components/hourly-forecast-table"
 import { ForecastChart } from "@/components/forecast-chart"
 import { ModelSelector } from "@/components/model-selector"
 import useSWR from "swr"
-import { fetchAllModels, type ModelName, getSuccessfulModels } from "@/lib/model-fetcher"
+import { fetchModelsWithBomFallback, type ModelName, getSuccessfulModels } from "@/lib/model-fetcher"
+import { BomFallbackNotice } from "@/components/bom-fallback-notice"
 import { calculateKongWBGT, type WBGTParams } from "@/lib/kong-wbgt"
 import type { WeatherForecast, WeatherModelId } from "@/lib/types"
 import { Loader2, Settings } from "lucide-react"
@@ -68,7 +69,7 @@ export default function FuturePage() {
       })
       setModelStatus(loadingStatus)
 
-      const results = await fetchAllModels(location.lat, location.lon, modelNames)
+      const results = await fetchModelsWithBomFallback(location.lat, location.lon, modelNames)
 
       const newStatus: Record<string, 'loading' | 'success' | 'error'> = {}
       results.forEach(result => {
@@ -311,6 +312,8 @@ export default function FuturePage() {
 
       {!isLoading && !hasError && forecast.length > 0 && (
         <div className="space-y-4">
+          <BomFallbackNotice modelResults={modelResults} multiModelEnabled={multiModelEnabled} />
+
           {/* 48-Hour Forecast Chart - 3-hour intervals */}
           <ForecastChart
             data={chartData}

@@ -8,7 +8,8 @@ import { ModelSelector } from "@/components/model-selector"
 import useSWR from "swr"
 import { fetchObservations } from "@/lib/api"
 import { fetchAirQuality, getAQIForTimestamp, type AirQualityData } from "@/lib/air-quality"
-import { fetchAllModels, type ModelName, getSuccessfulModels } from "@/lib/model-fetcher"
+import { fetchModelsWithBomFallback, type ModelName, getSuccessfulModels } from "@/lib/model-fetcher"
+import { BomFallbackNotice } from "@/components/bom-fallback-notice"
 import { calculateKongWBGT, type WBGTParams } from "@/lib/kong-wbgt"
 import type { WeatherObservation, WeatherForecast, WeatherModelId } from "@/lib/types"
 import { calculateEnsembleStats, type EnsembleDataPoint } from "@/lib/ensemble-utils"
@@ -103,7 +104,7 @@ export default function TodayPage() {
       setModelStatus(loadingStatus)
 
       // Fetch all models
-      const results = await fetchAllModels(location.lat, location.lon, modelNames)
+      const results = await fetchModelsWithBomFallback(location.lat, location.lon, modelNames)
 
       // Update status for each model
       const newStatus: Record<string, 'loading' | 'success' | 'error'> = {}
@@ -798,6 +799,8 @@ export default function TodayPage() {
 
       {!isLoading && !hasError && hasValidData && forecast.length > 0 && (
         <div className="space-y-4">
+          <BomFallbackNotice modelResults={modelResults} multiModelEnabled={multiModelEnabled} />
+
           {/* Current Conditions - Weatherzone style */}
           <TodayConditions
             data={displayCurrentData}
