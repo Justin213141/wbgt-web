@@ -714,6 +714,8 @@ export default function TodayPage() {
       return {
         ...rawDisplayData,
         solar_radiation: forecastSolar,
+        solar_source: undefined,
+        solar_site: undefined,
         cloud_cover: forecastCloudCover
       }
     }

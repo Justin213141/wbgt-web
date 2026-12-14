@@ -10,6 +10,7 @@ import {
   getWbgtTextColor,
   getTemperatureTextColor,
   getSolarRadiationTextColor,
+  getSolarSourceLabel,
   getWindSpeedTextColor,
   getDewPointTextColor,
   getUvIndexTextColor,
@@ -179,6 +180,7 @@ export function RecentDataTable({ data }: RecentDataTableProps) {
                     </TableCell>
                     <TableCell className={getSolarRadiationTextColor(row.solar_radiation ?? 0)}>
                       {(row.solar_radiation ?? 0).toFixed(0)} W/m²
+                      <div className="text-xs text-muted-foreground">{getSolarSourceLabel(row.solar_source, row.solar_site)}</div>
                     </TableCell>
                   </TableRow>
                 )

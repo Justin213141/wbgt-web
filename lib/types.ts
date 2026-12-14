@@ -15,6 +15,7 @@ export interface WeatherObservation {
   air_quality?: number // optional, only if it's a factor
   weather_source?: string // source of weather data (bom, openmeteo_forecast, openmeteo_archive)
   solar_source?: string // source of solar radiation data
+  solar_site?: string // ground sensor the solar reading came from, if any
   station?: string // BOM station code if applicable
   station_name?: string // BOM station name if applicable
 }
@@ -33,7 +34,7 @@ export interface WBGTZoneInfo {
 }
 
 // Weather model identifiers
-export type WeatherModelId = 'ecmwf_ifs' | 'gfs_seamless' | 'icon_seamless' | 'bom_access'
+export type WeatherModelId = 'ecmwf_ifs' | 'icon_seamless' | 'bom_access'
 
 // Model metadata
 export interface WeatherModelInfo {
@@ -112,13 +113,6 @@ export const WEATHER_MODELS: Record<WeatherModelId, WeatherModelInfo> = {
     source: 'European Centre',
     color: '#ef4444',
     description: 'European global model'
-  },
-  gfs_seamless: {
-    id: 'gfs_seamless',
-    name: 'GFS',
-    source: 'NOAA/NCEP',
-    color: '#3b82f6',
-    description: 'US global model'
   },
   icon_seamless: {
     id: 'icon_seamless',

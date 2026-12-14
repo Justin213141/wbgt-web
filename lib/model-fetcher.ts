@@ -2,7 +2,7 @@
  * Multi-Model Weather Data Fetcher
  *
  * Fetches weather forecast data from multiple models in parallel:
- * - Open-Meteo models (ECMWF, GFS, ICON)
+ * - Open-Meteo models (ECMWF, ICON)
  * - BOM ACCESS-G via Cloudflare Worker proxy
  *
  * Features:
@@ -78,7 +78,7 @@ export interface BomProxyResponse {
   }
 }
 
-export type ModelName = 'ecmwf_ifs' | 'gfs_seamless' | 'icon_seamless' | 'bom_access'
+export type ModelName = 'ecmwf_ifs' | 'icon_seamless' | 'bom_access'
 
 export interface ModelConfig {
   name: ModelName
@@ -101,12 +101,6 @@ export const MODEL_CONFIGS: Record<ModelName, ModelConfig> = {
   ecmwf_ifs: {
     name: 'ecmwf_ifs',
     displayName: 'ECMWF IFS',
-    endpoint: 'https://api.open-meteo.com/v1/forecast',
-    requiresProxy: false
-  },
-  gfs_seamless: {
-    name: 'gfs_seamless',
-    displayName: 'GFS',
     endpoint: 'https://api.open-meteo.com/v1/forecast',
     requiresProxy: false
   },
@@ -133,7 +127,7 @@ export const ALL_MODELS: ModelName[] = Object.keys(MODEL_CONFIGS) as ModelName[]
  * - ICON's solar is left out because it reads low around Sydney (54 W/m² below Himawari,
  *   Sep-Nov 2026); see fillBorrowedSolar
  */
-const OWN_SOLAR_MODELS: string[] = ['ecmwf_ifs', 'gfs_seamless']
+const OWN_SOLAR_MODELS: string[] = ['ecmwf_ifs']
 
 export function hasOwnSolar(modelName: string): boolean {
   return OWN_SOLAR_MODELS.includes(modelName)
@@ -457,7 +451,7 @@ export function normalizeModelData(modelName: ModelName, rawData: OpenMeteoRespo
   const solarRad = toNumbers(hourly.shortwave_radiation_instant || hourly.shortwave_radiation, length)
 
   // Wind speed unit conversion:
-  // - Open-Meteo models (ECMWF, GFS, ICON) return wind_speed_10m in km/h by default
+  // - Open-Meteo models (ECMWF, ICON) return wind_speed_10m in km/h by default
   // - BOM worker already converts to m/s
   // We need to convert Open-Meteo km/h to m/s for consistent WBGT calculation
   const rawWindSpeed = toNumbers(hourly.wind_speed_10m, length)
@@ -638,38 +632,45 @@ function fillMissing(
   return filled
 }
 
-function fillMissingUv(data: NormalizedWeatherData, source: NormalizedWeatherData): NormalizedWeatherData {
-  return fillMissing(data, source, ['uvIndex'])
-}
+const SOLAR_FIELDS: FillableField[] = ['solarRadiation', 'directRadiation', 'diffuseRadiation']
 
-/** Give ICON the solar forecast it is fetched without: ECMWF's, then GFS's, then BOM's blend. */
+/** Give ICON the solar forecast it is fetched without: ECMWF's, then BOM's blend. */
 function fillBorrowedSolar(data: NormalizedWeatherData, available: NormalizedWeatherData[]): NormalizedWeatherData {
-  return ['ecmwf_ifs', 'gfs_seamless', 'bom_access']
+  return ['ecmwf_ifs', 'bom_access']
     .flatMap(name => available.filter(m => m.modelName === name))
-    .reduce((acc, source) => fillMissing(acc, source, ['solarRadiation', 'directRadiation', 'diffuseRadiation']), data)
+    .reduce((acc, source) => fillMissing(acc, source, SOLAR_FIELDS), data)
 }
 
 /**
- * Fetch ECMWF as a stand-in for BOM. ECMWF IFS returns no uv_index from Open-Meteo,
- * so GFS is fetched alongside and its UV values fill the gaps by timestamp.
+ * UV and solar from Open-Meteo's default model blend. ECMWF and ICON have no UV index and
+ * normally borrow BOM's; this stands in for it when BOM is down.
  */
-async function fetchBomFallback(lat: number, lon: number): Promise<ModelFetchResult> {
-  const startTime = Date.now()
-  const [ecmwf, gfs] = await Promise.allSettled([
-    fetchSingleModel('ecmwf_ifs', lat, lon),
-    fetchSingleModel('gfs_seamless', lat, lon)
-  ])
-
-  if (ecmwf.status === 'rejected') {
-    // ECMWF unavailable: GFS alone is still better than no forecast
-    if (gfs.status === 'fulfilled') {
-      return { modelName: 'gfs_seamless', status: 'success', data: gfs.value, fetchTimeMs: Date.now() - startTime }
-    }
-    return { modelName: 'ecmwf_ifs', status: 'error', error: ecmwf.reason?.message || 'Fallback failed', fetchTimeMs: Date.now() - startTime }
+async function fetchBlend(lat: number, lon: number): Promise<NormalizedWeatherData | null> {
+  const params = new URLSearchParams({
+    latitude: lat.toString(),
+    longitude: lon.toString(),
+    hourly: 'uv_index,shortwave_radiation_instant,direct_radiation_instant,diffuse_radiation_instant',
+    timezone: 'GMT',
+    past_days: '1'
+  })
+  try {
+    const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params.toString()}`, {
+      headers: { 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(15000)
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    // Only the UV and solar fields are read, so the label does not matter
+    return normalizeModelData('ecmwf_ifs', await response.json())
+  } catch (error) {
+    console.warn('UV fallback fetch error:', error)
+    return null
   }
+}
 
-  const data = gfs.status === 'fulfilled' ? fillMissingUv(ecmwf.value, gfs.value) : ecmwf.value
-  return { modelName: 'ecmwf_ifs', status: 'success', data, fetchTimeMs: Date.now() - startTime }
+/** ECMWF as a stand-in for BOM, or ICON when ECMWF is unavailable too. */
+async function fetchBomFallback(lat: number, lon: number): Promise<ModelFetchResult> {
+  const results = await fetchAllModels(lat, lon, ['ecmwf_ifs', 'icon_seamless'])
+  return results.find(r => r.status === 'success') ?? results[0]
 }
 
 /**
@@ -679,9 +680,9 @@ async function fetchBomFallback(lat: number, lon: number): Promise<ModelFetchRes
  * as 500) and in December 2026 rejected all of them. In single-model mode BOM is the only
  * model fetched, so a failure left the Today/Future pages with no forecast at all.
  *
- * When BOM fails, retry it once and fetch the ECMWF fallback concurrently, so a lasting
- * outage costs no extra wait. A successful retry wins. The fallback is only added when no
- * other model succeeded (in multimodel mode ECMWF/GFS already cover for BOM).
+ * When BOM fails, retry it once and fetch the stand-ins concurrently, so a lasting outage
+ * costs no extra wait. A successful retry wins. The fallback model is only added when no
+ * other model succeeded (in multimodel mode ECMWF/ICON already cover for BOM).
  * The BOM error result is kept so callers can tell the user BOM is unavailable.
  */
 export async function fetchModelsWithBomFallback(
@@ -698,6 +699,7 @@ export async function fetchModelsWithBomFallback(
     .then(() => fetchAllModels(lat, lon, ['bom_access']))
     .then(r => r[0])
   const fallbackPromise = needsFallback ? fetchBomFallback(lat, lon) : null
+  const blendPromise = fetchBlend(lat, lon)
 
   const retry = await retryPromise
   if (retry.status === 'success') {
@@ -706,9 +708,16 @@ export async function fetchModelsWithBomFallback(
     return updated
   }
 
-  if (!fallbackPromise) return results
-  const fallback = await fallbackPromise
-  return [...results, fallback]
+  const withFallback = fallbackPromise ? [...results, await fallbackPromise] : results
+  const blend = await blendPromise
+  if (!blend) return withFallback
+
+  const available = getSuccessfulModels(withFallback)
+  return withFallback.map(r => {
+    if (!r.data) return r
+    const data = r.modelName === 'icon_seamless' ? fillBorrowedSolar(r.data, available) : r.data
+    return { ...r, data: fillMissing(data, blend, ['uvIndex', ...SOLAR_FIELDS]) }
+  })
 }
 
 /**
@@ -727,11 +736,10 @@ export function resolveSelectedModels(
 
   models = models.map(m => (m.modelName === 'icon_seamless' ? fillBorrowedSolar(m, available) : m))
 
-  // ECMWF and ICON have no UV index of their own, so borrow it when no shown model has one
-  if (models.every(m => m.modelName === 'ecmwf_ifs' || m.modelName === 'icon_seamless')) {
-    const uvSource = available.find(m => m.modelName === 'gfs_seamless')
-      ?? available.find(m => m.modelName === 'bom_access')
-    if (uvSource) return models.map(m => fillMissingUv(m, uvSource))
+  // Only BOM has a UV index, so the others borrow it when BOM itself is not shown
+  const bom = available.find(m => m.modelName === 'bom_access')
+  if (bom && !models.includes(bom)) {
+    models = models.map(m => fillMissing(m, bom, ['uvIndex']))
   }
   return models
 }

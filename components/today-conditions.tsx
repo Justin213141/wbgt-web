@@ -7,6 +7,7 @@ import {
   getWbgtTextColor,
   getTemperatureTextColor,
   getSolarRadiationTextColor,
+  getSolarSourceLabel,
   getDewPointTextColor,
   getUvIndexTextColor,
   getAqiTextColor,
@@ -48,6 +49,7 @@ interface TodayConditionsProps {
     localTimestamp?: string
     weather_source?: string
     solar_source?: string
+    solar_site?: string
     station?: string
     station_name?: string
   }
@@ -215,6 +217,7 @@ export function TodayConditions({ data, forecastSummary, tomorrowSummary, wbgtRa
               <div className={`text-lg font-semibold ${getSolarRadiationTextColor(data.solar_radiation ?? 0)}`}>
                 {(data.solar_radiation ?? 0).toFixed(0)} W/m²
               </div>
+              <div className="text-xs text-gray-500">{getSolarSourceLabel(data.solar_source, data.solar_site)}</div>
             </div>
             <div>
               <div className="text-xs text-gray-500 uppercase tracking-wide">UV</div>
