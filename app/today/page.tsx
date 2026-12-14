@@ -4,12 +4,12 @@ import { PageContainer } from "@/components/page-container"
 import { TodayConditions } from "@/components/today-conditions"
 import { HourlyStrip } from "@/components/hourly-strip"
 import { ForecastChart } from "@/components/forecast-chart"
-import { ModelSelector } from "@/components/model-selector"
+import { ModelToggles } from "@/components/model-toggles"
 import useSWR from "swr"
 import { fetchObservations } from "@/lib/api"
 import { fetchAirQuality, getAQIForTimestamp, type AirQualityData } from "@/lib/air-quality"
-import { fetchModelsWithBomFallback, type ModelName, getSuccessfulModels } from "@/lib/model-fetcher"
-import { BomFallbackNotice } from "@/components/bom-fallback-notice"
+import { useForecastModels } from "@/hooks/use-forecast-models"
+import { ModelFallbackNotice } from "@/components/model-fallback-notice"
 import { calculateKongWBGT, type WBGTParams } from "@/lib/kong-wbgt"
 import type { WeatherObservation, WeatherForecast, WeatherModelId } from "@/lib/types"
 import { calculateEnsembleStats, type EnsembleDataPoint } from "@/lib/ensemble-utils"
@@ -17,39 +17,7 @@ import { Loader2 } from "lucide-react"
 import { parseApiDate, getLocationPreference, getSydneyHour, type LocationCoordinates } from "@/lib/utils"
 import { useState, useMemo, useEffect } from "react"
 
-// Map model IDs from ModelSelector to ModelFetcher format
-const MODEL_ID_MAP: Record<string, ModelName> = {
-  'ecmwf': 'ecmwf_ifs',
-  'gfs': 'gfs_seamless',
-  'bom': 'bom_access',
-}
-
-// Models to use when multimodel is enabled
-const MULTIMODEL_IDS = ['bom', 'gfs', 'ecmwf']
-const SINGLE_MODEL_IDS = ['bom']
-
-const STORAGE_KEY = "wbgt-multimodel-enabled"
-
-// Initialize multimodel state from localStorage (runs once on first render)
-function getInitialMultiModelState(): boolean {
-  if (typeof window === 'undefined') return false
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved !== null) {
-      const enabled = JSON.parse(saved)
-      if (typeof enabled === 'boolean') return enabled
-    }
-  } catch (e) {
-    // Ignore localStorage errors
-  }
-  return false
-}
-
 export default function TodayPage() {
-  // Multimodel toggle state - initialized from localStorage
-  const [multiModelEnabled, setMultiModelEnabled] = useState(getInitialMultiModelState)
-  const [modelStatus, setModelStatus] = useState<Record<string, 'loading' | 'success' | 'error'>>({})
-
   // Location preference state
   const [location, setLocation] = useState<LocationCoordinates>(getLocationPreference)
 
@@ -71,9 +39,6 @@ export default function TodayPage() {
     }
   }, [])
 
-  // Determine which models to fetch based on toggle
-  const enabledModels = multiModelEnabled ? MULTIMODEL_IDS : SINGLE_MODEL_IDS
-
   // Fetch observations for current conditions (most recent actual data)
   const { data: observationsData } = useSWR<any>(
     ['observations', location.lat, location.lon],
@@ -90,47 +55,22 @@ export default function TodayPage() {
     { refreshInterval: 300000 }
   )
 
-  // Fetch multi-model forecast data
-  const { data: modelResults, error: modelError, isLoading: modelsLoading } = useSWR(
-    ['multi-model-forecast', enabledModels, location.lat, location.lon],
-    async () => {
-      const modelNames = enabledModels.map(id => MODEL_ID_MAP[id]).filter(Boolean) as ModelName[]
-
-      // Set all models to loading
-      const loadingStatus: Record<string, 'loading' | 'success' | 'error'> = {}
-      enabledModels.forEach(id => {
-        loadingStatus[id] = 'loading'
-      })
-      setModelStatus(loadingStatus)
-
-      // Fetch all models
-      const results = await fetchModelsWithBomFallback(location.lat, location.lon, modelNames)
-
-      // Update status for each model
-      const newStatus: Record<string, 'loading' | 'success' | 'error'> = {}
-      results.forEach(result => {
-        const modelId = Object.keys(MODEL_ID_MAP).find(key => MODEL_ID_MAP[key] === result.modelName)
-        if (modelId) {
-          newStatus[modelId] = result.status === 'success' ? 'success' : 'error'
-        }
-      })
-      setModelStatus(newStatus)
-
-      return results
-    },
-    {
-      refreshInterval: 300000, // 5 minutes
-      revalidateOnFocus: false,
-    }
-  )
+  // Forecast data, following the multi-model setting and the per-model toggles
+  const {
+    multiModelSetting,
+    selectedModels,
+    toggleModel,
+    modelResults,
+    models: successfulModels,
+    multiModelEnabled,
+    error: modelError,
+    isLoading,
+  } = useForecastModels(location.lat, location.lon)
 
   // Calculate WBGT from multi-model data
   // When multimodel is enabled: average input variables, then calculate WBGT
   // Extended to 12 hours for the hourly strip
   const { forecast, ensembleData, activeModels, forecastSummary, wbgtRange, rainRange, cloudRange, ranges } = useMemo(() => {
-    if (!modelResults) return { forecast: [] as WeatherForecast[], ensembleData: null, activeModels: [] as WeatherModelId[], forecastSummary: null, wbgtRange: null, rainRange: null, cloudRange: null, ranges: null }
-
-    const successfulModels = getSuccessfulModels(modelResults)
     if (successfulModels.length === 0) return { forecast: [] as WeatherForecast[], ensembleData: null, activeModels: [] as WeatherModelId[], forecastSummary: null, wbgtRange: null, rainRange: null, cloudRange: null, ranges: null }
 
     // Get model IDs for legend display
@@ -174,7 +114,7 @@ export default function TodayPage() {
       // Get the target timestamp epoch for this forecast hour
       const targetEpoch = Math.round(new Date(time).getTime() / 3600000) * 3600000
 
-      if (multiModelEnabled && successfulModels.length > 1) {
+      if (multiModelEnabled) {
         // MULTIMODEL: Average input variables, then calculate WBGT
         // Use timestamp-based lookup to align data across models
         const tempValues: number[] = []
@@ -350,7 +290,7 @@ export default function TodayPage() {
           rain_chance: isNaN(avgPrecipProb) ? 0 : avgPrecipProb,
         } as WeatherForecast
       } else {
-        // SINGLE MODEL (BOM): Use values directly
+        // SINGLE MODEL: Use values directly
         const model = successfulModels[0]
         // times were filtered to start at the current hour, so map back to the model's own index
         const mi = modelTimeMaps[0].get(targetEpoch) ?? idx
@@ -505,7 +445,7 @@ export default function TodayPage() {
       cloudRange: multiModelEnabled && cloudRangeData.length > 0 ? cloudRangeData : null,
       ranges,
     }
-  }, [modelResults, multiModelEnabled, airQualityData, location.lat, location.lon])
+  }, [successfulModels, multiModelEnabled, airQualityData, location.lat, location.lon])
 
   // Get the most recent observation for current conditions and calculate worst daily AQI
   let currentData: WeatherObservation | null = null
@@ -774,7 +714,6 @@ export default function TodayPage() {
     return rawDisplayData
   })() : null
 
-  const isLoading = modelsLoading || (!modelResults && !modelError)
   const hasError = modelError
   const hasValidData = displayCurrentData && 'wbgt' in displayCurrentData && displayCurrentData.wbgt !== undefined
 
@@ -797,9 +736,16 @@ export default function TodayPage() {
         </div>
       )}
 
+      {/* Outside the forecast block so a model can be switched back on if nothing loads */}
+      {!isLoading && !hasError && multiModelSetting && (
+        <div className="mb-4">
+          <ModelToggles selectedModels={selectedModels} onToggle={toggleModel} modelResults={modelResults} />
+        </div>
+      )}
+
       {!isLoading && !hasError && hasValidData && forecast.length > 0 && (
         <div className="space-y-4">
-          <BomFallbackNotice modelResults={modelResults} multiModelEnabled={multiModelEnabled} />
+          <ModelFallbackNotice selectedModels={selectedModels} models={successfulModels} />
 
           {/* Current Conditions - Weatherzone style */}
           <TodayConditions
@@ -829,13 +775,6 @@ export default function TodayPage() {
             tempRange={ranges?.temperature?.slice(0, 6)}
             rainRange={rainRange?.slice(0, 6)}
             multiModelEnabled={multiModelEnabled}
-          />
-
-          {/* Model Selector */}
-          <ModelSelector
-            multiModelEnabled={multiModelEnabled}
-            onMultiModelChange={setMultiModelEnabled}
-            modelStatus={modelStatus}
           />
         </div>
       )}
