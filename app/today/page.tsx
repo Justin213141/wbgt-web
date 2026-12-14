@@ -10,6 +10,7 @@ import { fetchObservations } from "@/lib/api"
 import { fetchAirQuality, getAQIForTimestamp, type AirQualityData } from "@/lib/air-quality"
 import { useForecastModels } from "@/hooks/use-forecast-models"
 import { ModelFallbackNotice } from "@/components/model-fallback-notice"
+import { hasOwnSolar } from "@/lib/model-fetcher"
 import { calculateKongWBGT, type WBGTParams } from "@/lib/kong-wbgt"
 import type { WeatherObservation, WeatherForecast, WeatherModelId } from "@/lib/types"
 import { calculateEnsembleStats, type EnsembleDataPoint } from "@/lib/ensemble-utils"
@@ -125,7 +126,7 @@ export default function TodayPage() {
         const cloudCoverValues: number[] = []
         const apparentTempValues: number[] = []
         const precipProbValues: number[] = []
-        let bomSolarRad = NaN
+        const borrowedSolar: Record<string, number> = {}
         let bomCloudCover = NaN
 
         successfulModels.forEach((model, modelIdx) => {
@@ -138,23 +139,28 @@ export default function TodayPage() {
             uvIndexValues.push(model.uvIndex[modelIndex])
             apparentTempValues.push(model.apparentTemp[modelIndex])
             precipProbValues.push(model.precipitationProbability[modelIndex])
-            // Skip BOM for solar/cloud - BOM uses Open-Meteo default blend, not model-specific data
-            // Only include ECMWF and GFS which have their own model-specific values
-            if (model.modelName !== 'bom_access') {
+            // Only average solar from models with their own forecast: BOM carries Open-Meteo's
+            // default blend and ICON carries ECMWF's
+            if (hasOwnSolar(model.modelName)) {
               solarRadValues.push(model.solarRadiation[modelIndex])
+            } else {
+              borrowedSolar[model.modelName] = model.solarRadiation[modelIndex]
+            }
+            // BOM's cloud cover is the default blend too
+            if (model.modelName !== 'bom_access') {
               cloudCoverValues.push(model.cloudCover[modelIndex])
             } else {
-              bomSolarRad = model.solarRadiation[modelIndex]
               bomCloudCover = model.cloudCover[modelIndex]
             }
           }
         })
 
-        // Safety net: fall back to BOM's blended solar/cloud when no model-specific value
-        // covers this hour (e.g. a model run lagging), otherwise solar averages to NaN and
-        // takes WBGT with it.
-        if (!solarRadValues.some(v => !isNaN(v)) && !isNaN(bomSolarRad)) {
-          solarRadValues.push(bomSolarRad)
+        // Safety net: fall back to borrowed solar/cloud when no model-specific value covers
+        // this hour (only BOM and ICON selected, or a model run lagging), otherwise solar
+        // averages to NaN and takes WBGT with it.
+        if (!solarRadValues.some(v => !isNaN(v))) {
+          const borrowed = [borrowedSolar.icon_seamless, borrowedSolar.bom_access].find(v => v !== undefined && !isNaN(v))
+          if (borrowed !== undefined) solarRadValues.push(borrowed)
         }
         if (!cloudCoverValues.some(v => !isNaN(v)) && !isNaN(bomCloudCover)) {
           cloudCoverValues.push(bomCloudCover)
@@ -282,7 +288,7 @@ export default function TodayPage() {
           localTimestamp: time,
           wind_speed_ms: avgWindSpeed,
           solar_radiation: avgSolarRad,
-          uv_index: avgUvIndex,
+          uv_index: isNaN(avgUvIndex) ? undefined : avgUvIndex,
           dew_point: dewPoint,
           cloud_cover: avgCloudCover,
           esi: 0,
@@ -319,12 +325,12 @@ export default function TodayPage() {
           localTimestamp: time,
           wind_speed_ms: model.windSpeed[mi],
           solar_radiation: model.solarRadiation[mi],
-          uv_index: model.uvIndex[mi],
+          uv_index: isNaN(model.uvIndex[mi]) ? undefined : model.uvIndex[mi],
           dew_point: dewPoint,
           cloud_cover: model.cloudCover[mi],
           esi: 0,
           apparent_temp: model.apparentTemp[mi],
-          rain_chance: model.precipitationProbability[mi] ?? 0,
+          rain_chance: model.precipitationProbability[mi] || 0,
         } as WeatherForecast
       }
     })
@@ -708,6 +714,8 @@ export default function TodayPage() {
       return {
         ...rawDisplayData,
         solar_radiation: forecastSolar,
+        solar_source: undefined,
+        solar_site: undefined,
         cloud_cover: forecastCloudCover
       }
     }

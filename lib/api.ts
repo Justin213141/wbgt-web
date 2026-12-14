@@ -40,8 +40,9 @@ const BOM_FORECAST_API = "https://bom-forecast.justin213141.workers.dev"
  *
  * Solar radiation priority:
  * 1. Satellite API (satellite_radiation_seamless)
- * 2. Satellite API (best_match)
- * 3. OpenMeteo forecast/archive (only if satellite fails)
+ * 2. NSW air quality sensor within 30 km
+ * 3. Satellite API (best_match)
+ * 4. OpenMeteo forecast/archive
  *
  * Note: Pressure falls back to OpenMeteo if BOM station doesn't report it
  *
@@ -155,6 +156,7 @@ export async function fetchObservations(
         pressure: pressure,
         weather_source: obs.source.weather,
         solar_source: obs.source.solar,
+        solar_site: obs.source.solarSite,
         pressure_source: obs.source.pressure,
         station: result.metadata.bomStation,
         station_name: result.metadata.bomStationName,

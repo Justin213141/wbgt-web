@@ -4,7 +4,7 @@ import { PageContainer } from "@/components/page-container"
 import { TimeRangeFinder } from "@/components/time-range-finder"
 import { HourlyForecastTable } from "@/components/hourly-forecast-table"
 import { ForecastChart } from "@/components/forecast-chart"
-import { getModelDisplayName, type ModelName } from "@/lib/model-fetcher"
+import { getModelDisplayName, hasOwnSolar, type ModelName } from "@/lib/model-fetcher"
 import { useForecastModels } from "@/hooks/use-forecast-models"
 import { ModelFallbackNotice } from "@/components/model-fallback-notice"
 import { calculateKongWBGT, type WBGTParams } from "@/lib/kong-wbgt"
@@ -88,6 +88,7 @@ export default function FuturePage() {
         const cloudCoverValues: number[] = []
         const apparentTempValues: number[] = []
         const precipProbValues: number[] = []
+        const borrowedSolar: Record<string, number> = {}
 
         successfulModels.forEach((model, modelIdx) => {
           const mi = modelTimeMaps[modelIdx].get(targetEpoch)
@@ -98,14 +99,26 @@ export default function FuturePage() {
             uvIndexValues.push(model.uvIndex[mi])
             apparentTempValues.push(model.apparentTemp[mi])
             precipProbValues.push(model.precipitationProbability[mi])
-            // Skip BOM for solar/cloud - BOM uses Open-Meteo default blend, not model-specific data
-            // Only include ECMWF and GFS which have their own model-specific values
-            if (model.modelName !== 'bom_access') {
+            // Only average solar from models with their own forecast: BOM carries Open-Meteo's
+            // default blend and ICON carries ECMWF's
+            if (hasOwnSolar(model.modelName)) {
               solarRadValues.push(model.solarRadiation[mi])
+            } else {
+              borrowedSolar[model.modelName] = model.solarRadiation[mi]
+            }
+            // BOM's cloud cover is the default blend too
+            if (model.modelName !== 'bom_access') {
               cloudCoverValues.push(model.cloudCover[mi])
             }
           }
         })
+
+        // Fall back to borrowed solar when no model-specific value covers this hour (e.g. only
+        // BOM and ICON selected), otherwise solar averages to NaN and takes WBGT with it
+        if (!solarRadValues.some(v => !isNaN(v))) {
+          const borrowed = [borrowedSolar.icon_seamless, borrowedSolar.bom_access].find(v => v !== undefined && !isNaN(v))
+          if (borrowed !== undefined) solarRadValues.push(borrowed)
+        }
 
         // Helper to calculate average, filtering out NaN values
         const safeAvg = (arr: number[]) => {
@@ -189,7 +202,7 @@ export default function FuturePage() {
           localTimestamp: time,
           wind_speed_ms: avgWindSpeed,
           solar_radiation: avgSolarRad,
-          uv_index: avgUvIndex,
+          uv_index: isNaN(avgUvIndex) ? undefined : avgUvIndex,
           dew_point: dewPoint,
           cloud_cover: avgCloudCover,
           esi: 0,
@@ -225,12 +238,12 @@ export default function FuturePage() {
           localTimestamp: time,
           wind_speed_ms: model.windSpeed[mi],
           solar_radiation: model.solarRadiation[mi],
-          uv_index: model.uvIndex[mi],
+          uv_index: isNaN(model.uvIndex[mi]) ? undefined : model.uvIndex[mi],
           dew_point: dewPoint,
           cloud_cover: model.cloudCover[mi],
           esi: 0,
           apparent_temp: model.apparentTemp[mi],
-          rain_chance: model.precipitationProbability[mi] ?? 0,
+          rain_chance: model.precipitationProbability[mi] || 0,
         } as WeatherForecast
       }
     })

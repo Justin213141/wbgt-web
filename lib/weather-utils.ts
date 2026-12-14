@@ -83,6 +83,20 @@ export function getSolarRadiationTextColor(sr: number): string {
  * Get text color class for Dew Point
  * <13: green (comfortable), 13-18: yellow, 18-20: orange, 20-23: red, >23: purple (oppressive)
  */
+/** Says whether a solar value was measured or modelled. */
+export function getSolarSourceLabel(source?: string, site?: string): string {
+  switch (source) {
+    case "satellite_seamless":
+      return "Satellite"
+    case "nsw_air_quality":
+      return site ? `Sensor: ${site}` : "Ground sensor"
+    case undefined:
+      return "Forecast"
+    default:
+      return "Modelled"
+  }
+}
+
 export function getDewPointTextColor(dp: number): string {
   if (dp < 13) return "text-green-600"
   if (dp < 18) return "text-yellow-600"

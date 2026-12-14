@@ -12,8 +12,10 @@
  *
  * Solar Radiation:
  * 1. Satellite API (satellite_radiation_seamless) - primary
- * 2. Satellite API (best_match) - secondary
- * 3. OpenMeteo forecast/archive - only if satellite API completely fails
+ * 2. NSW air quality sensor within 30 km (via the bom-forecast worker), 1-2 hours behind
+ * 3. Satellite API (best_match) - modelled, despite the name
+ * 4. OpenMeteo forecast/archive
+ * Chosen hour by hour: each source only fills hours the ones before it are missing.
  */
 
 import { DEFAULT_LOCATION } from './model-fetcher'
@@ -21,6 +23,13 @@ import { DEFAULT_LOCATION } from './model-fetcher'
 // ============================================================================
 // Types & Interfaces
 // ============================================================================
+
+export type SolarSource =
+  | 'satellite_seamless'
+  | 'nsw_air_quality'
+  | 'satellite_best_match'
+  | 'openmeteo_forecast'
+  | 'openmeteo_archive'
 
 export interface ObservationData {
   time: string
@@ -34,7 +43,8 @@ export interface ObservationData {
   diffuseRadiation: number
   source: {
     weather: 'bom' | 'openmeteo_forecast' | 'openmeteo_archive'
-    solar: 'satellite_seamless' | 'satellite_best_match' | 'openmeteo_forecast' | 'openmeteo_archive'
+    solar: SolarSource
+    solarSite?: string
     pressure?: 'bom' | 'openmeteo'
   }
 }
@@ -363,6 +373,40 @@ async function fetchSatelliteRadiation(lat: number, lon: number): Promise<{
   }
 }
 
+interface NswSolarResponse {
+  source?: string
+  site: { name: string; distance_km: number } | null
+  hourly?: {
+    time: string[]
+    shortwave_radiation_instant: number[]
+    direct_radiation_instant: number[]
+    diffuse_radiation_instant: number[]
+  }
+}
+
+/**
+ * Fetch measured solar from the nearest NSW air quality sensor, or null if none is in range
+ */
+async function fetchNswSolar(lat: number, lon: number): Promise<NswSolarResponse | null> {
+  try {
+    const response = await fetch(`${BOM_FORECAST_API}/solar/nsw?lat=${lat}&lon=${lon}`, {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(10000)
+    })
+    if (!response.ok) {
+      console.warn(`NSW solar fetch failed: HTTP ${response.status}`)
+      return null
+    }
+    const data: NswSolarResponse = await response.json()
+    // A worker version without this route answers with a forecast instead
+    return data.source === 'nsw_air_quality' && data.site && data.hourly ? data : null
+  } catch (error) {
+    console.warn('NSW solar fetch error:', error)
+    return null
+  }
+}
+
 /**
  * Fetch OpenMeteo solar radiation as fallback
  */
@@ -440,6 +484,8 @@ interface SolarRadiationValues {
   shortwave: number
   direct: number
   diffuse: number
+  source?: SolarSource
+  site?: string
 }
 
 /**
@@ -528,6 +574,8 @@ function lookupSolarRadiation(
       if (currentSolar && nextSolar && !isNaN(currentSolar.shortwave) && !isNaN(nextSolar.shortwave)) {
         const fraction = minute / 60
         return {
+          source: currentSolar.source,
+          site: currentSolar.site,
           shortwave: currentSolar.shortwave + (nextSolar.shortwave - currentSolar.shortwave) * fraction,
           direct: currentSolar.direct + (nextSolar.direct - currentSolar.direct) * fraction,
           diffuse: currentSolar.diffuse + (nextSolar.diffuse - currentSolar.diffuse) * fraction
@@ -610,7 +658,7 @@ function interpolateSolarRadiation(
 
 function extractSolarRadiation(
   data: SatelliteRadiationResponse,
-  source: 'satellite_seamless' | 'satellite_best_match' | 'openmeteo_forecast' | 'openmeteo_archive',
+  source: Exclude<SolarSource, 'nsw_air_quality'>,
   index: number
 ): SolarRadiationValues {
   const h = data.hourly
@@ -653,8 +701,9 @@ function extractSolarRadiation(
  *
  * Solar radiation priority:
  * 1. Satellite API (satellite_radiation_seamless)
- * 2. Satellite API (best_match)
- * 3. OpenMeteo forecast/archive (only if satellite fails completely)
+ * 2. NSW air quality sensor within 30 km
+ * 3. Satellite API (best_match)
+ * 4. OpenMeteo forecast/archive
  *
  * Pressure: Falls back to OpenMeteo if BOM station doesn't report it
  */
@@ -669,10 +718,11 @@ export async function fetchObservationsWithFallback(
 
   // Fetch all data sources in parallel
   // BOM observations use lat/lon - the worker finds the nearest station automatically
-  const [bomData, pressureData, satelliteResult] = await Promise.all([
+  const [bomData, pressureData, satelliteResult, nswSolar] = await Promise.all([
     fetchBomObservations(lat, lon),
     fetchOpenMeteoPressure(lat, lon),
-    fetchSatelliteRadiation(lat, lon)
+    fetchSatelliteRadiation(lat, lon),
+    fetchNswSolar(lat, lon)
   ])
 
   // Determine weather source and data
@@ -705,7 +755,7 @@ export async function fetchObservationsWithFallback(
 
   // Determine solar source and data
   let solarData = satelliteResult.data
-  let solarSource: 'satellite_seamless' | 'satellite_best_match' | 'openmeteo_forecast' | 'openmeteo_archive' | null = satelliteResult.source
+  let solarSource: Exclude<SolarSource, 'nsw_air_quality'> | null = satelliteResult.source
 
   if (!solarData || !solarSource) {
     console.log('Satellite API failed, trying OpenMeteo solar fallback...')
@@ -724,27 +774,45 @@ export async function fetchObservationsWithFallback(
   // - BOM uses: "2025-12-03T10:00:00+11:00" (with seconds and timezone)
   // - Satellite uses: "2025-12-03T10:00" (without seconds or timezone)
   const solarMap = new Map<string, SolarRadiationValues>()
-  if (solarData?.hourly?.time && solarSource) {
-    solarData.hourly.time.forEach((time, i) => {
-      const values = extractSolarRadiation(solarData!, solarSource!, i)
 
-      // Only store if values are valid (satellite API often returns null for recent hours)
-      if (!isNaN(values.shortwave) && values.shortwave !== null) {
-        // Store original format
-        solarMap.set(time, values)
+  // Add one source to the map, filling only hours that are still missing
+  const addSolarLayer = (times: string[], valuesAt: (index: number) => SolarRadiationValues) => {
+    times.forEach((time, i) => {
+      const values = valuesAt(i)
+      // Sources often have no value for the most recent hours
+      if (isNaN(values.shortwave) || solarMap.has(time)) return
+      solarMap.set(time, values)
 
-        // Normalize: if time is HH:MM format, also store with :00 seconds
-        // e.g., "2025-12-03T10:00" -> also store as "2025-12-03T10:00:00"
-        const timePart = time.split('T')[1] || ''
-        if (timePart.length === 5) {
-          // Format is HH:MM, add seconds
-          solarMap.set(`${time}:00`, values)
-        } else if (timePart.length === 8) {
-          // Format is HH:MM:SS, also store without seconds
-          solarMap.set(time.slice(0, -3), values)
-        }
+      const timePart = time.split('T')[1] || ''
+      if (timePart.length === 5) {
+        // Format is HH:MM, also store with :00 seconds
+        solarMap.set(`${time}:00`, values)
+      } else if (timePart.length === 8) {
+        // Format is HH:MM:SS, also store without seconds
+        solarMap.set(time.slice(0, -3), values)
       }
     })
+  }
+  const addOpenMeteoLayer = (data: SatelliteRadiationResponse, source: Exclude<SolarSource, 'nsw_air_quality'>) =>
+    addSolarLayer(data.hourly.time, i => ({ ...extractSolarRadiation(data, source, i), source }))
+
+  if (satelliteResult.data?.hourly?.time) {
+    addOpenMeteoLayer(satelliteResult.data, 'satellite_seamless')
+  }
+  if (nswSolar?.hourly && nswSolar.site) {
+    const { hourly, site } = nswSolar
+    addSolarLayer(hourly.time, i => ({
+      shortwave: hourly.shortwave_radiation_instant[i] ?? NaN,
+      direct: hourly.direct_radiation_instant[i] ?? NaN,
+      diffuse: hourly.diffuse_radiation_instant[i] ?? NaN,
+      source: 'nsw_air_quality',
+      site: `${site.name}, ${Math.round(site.distance_km)} km away`
+    }))
+  }
+  if (satelliteResult.data?.hourly?.time) {
+    addOpenMeteoLayer(satelliteResult.data, 'satellite_best_match')
+  } else if (solarData?.hourly?.time && solarSource) {
+    addOpenMeteoLayer(solarData, solarSource)
   }
 
   // If satellite data is missing recent hours, fetch forecast data as fallback
@@ -758,21 +826,7 @@ export async function fetchObservationsWithFallback(
     console.log(`Satellite data missing for ${missingTimes.length} hours, fetching forecast fallback...`)
     const forecastFallback = await fetchOpenMeteoSolarFallback(lat, lon, targetDate)
     if (forecastFallback.data?.hourly?.time) {
-      forecastFallback.data.hourly.time.forEach((time, i) => {
-        const values = extractSolarRadiation(forecastFallback.data!, forecastFallback.source || 'openmeteo_forecast', i)
-        if (!isNaN(values.shortwave) && values.shortwave !== null) {
-          // Only fill in gaps - don't overwrite satellite data
-          if (!solarMap.has(time)) {
-            solarMap.set(time, values)
-            const timePart = time.split('T')[1] || ''
-            if (timePart.length === 5) {
-              solarMap.set(`${time}:00`, values)
-            } else if (timePart.length === 8) {
-              solarMap.set(time.slice(0, -3), values)
-            }
-          }
-        }
-      })
+      addOpenMeteoLayer(forecastFallback.data, forecastFallback.source || 'openmeteo_forecast')
     }
   }
 
@@ -803,7 +857,8 @@ export async function fetchObservationsWithFallback(
       diffuseRadiation: solar.diffuse,
       source: {
         weather: weatherSource,
-        solar: solarSource || 'openmeteo_forecast',
+        solar: solar.source || solarSource || 'openmeteo_forecast',
+        solarSite: solar.site,
         pressure: pressureSource
       }
     }
