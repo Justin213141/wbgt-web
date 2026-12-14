@@ -1,7 +1,7 @@
 1:"$Sreact.fragment"
-2:I[23331,["/wbgt-web/_next/static/chunks/de42e1b0d3bd3e91.js","/wbgt-web/_next/static/chunks/b37b0b226c00d065.js","/wbgt-web/_next/static/chunks/177dacdff5d348ab.js"],"ViewportBoundary"]
-4:I[23331,["/wbgt-web/_next/static/chunks/de42e1b0d3bd3e91.js","/wbgt-web/_next/static/chunks/b37b0b226c00d065.js","/wbgt-web/_next/static/chunks/177dacdff5d348ab.js"],"MetadataBoundary"]
+2:I[23331,["/wbgt-web/_next/static/chunks/19f75493497c4739.js","/wbgt-web/_next/static/chunks/b37b0b226c00d065.js","/wbgt-web/_next/static/chunks/177dacdff5d348ab.js"],"ViewportBoundary"]
+4:I[23331,["/wbgt-web/_next/static/chunks/19f75493497c4739.js","/wbgt-web/_next/static/chunks/b37b0b226c00d065.js","/wbgt-web/_next/static/chunks/177dacdff5d348ab.js"],"MetadataBoundary"]
 5:"$Sreact.suspense"
-0:{"buildId":"qij0SAi9zWkZ7Rr2Mdiya","rsc":["$","$1","h",{"children":[["$","meta",null,{"name":"robots","content":"noindex"}],["$","$L2",null,{"children":"$@3"}],["$","div",null,{"hidden":true,"children":["$","$L4",null,{"children":["$","$5",null,{"name":"Next.Metadata","children":"$@6"}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"loading":null,"isPartial":false}
+0:{"buildId":"yGvxtKygUbLQTva_pE3yD","rsc":["$","$1","h",{"children":[["$","meta",null,{"name":"robots","content":"noindex"}],["$","$L2",null,{"children":"$@3"}],["$","div",null,{"hidden":true,"children":["$","$L4",null,{"children":["$","$5",null,{"name":"Next.Metadata","children":"$@6"}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"loading":null,"isPartial":false}
 3:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]
 6:[["$","title","0",{"children":"WBGT Weather Dashboard"}],["$","meta","1",{"name":"description","content":"Real-time heat stress monitoring and running recommendations"}],["$","meta","2",{"name":"generator","content":"v0.app"}]]
