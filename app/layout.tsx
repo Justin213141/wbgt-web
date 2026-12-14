@@ -1,6 +1,5 @@
 import type React from "react"
 import type { Metadata } from "next"
-import { Analytics } from "@vercel/analytics/next"
 
 import { Navigation } from "@/components/navigation"
 import "./globals.css"
@@ -31,7 +30,6 @@ export default function RootLayout({
       <body className={`${inter.className} antialiased`}>
         <Navigation />
         {children}
-        <Analytics />
       </body>
     </html>
   )
