@@ -590,6 +590,18 @@ export async function fetchAllModels(
 // BOM Fallback
 // ============================================================================
 
+/** Copy of `data` with missing UV values taken from `source`, matched by timestamp. */
+function fillMissingUv(data: NormalizedWeatherData, source: NormalizedWeatherData): NormalizedWeatherData {
+  const sourceUv = new Map<number, number>()
+  source.times.forEach((t, i) => sourceUv.set(new Date(t).getTime(), source.uvIndex[i]))
+  return {
+    ...data,
+    uvIndex: data.uvIndex.map((v, i) =>
+      v === null || v === undefined || isNaN(v) ? (sourceUv.get(new Date(data.times[i]).getTime()) ?? v) : v
+    )
+  }
+}
+
 /**
  * Fetch ECMWF as a stand-in for BOM. ECMWF IFS returns no uv_index from Open-Meteo,
  * so GFS is fetched alongside and its UV values fill the gaps by timestamp.
@@ -609,14 +621,7 @@ async function fetchBomFallback(lat: number, lon: number): Promise<ModelFetchRes
     return { modelName: 'ecmwf_ifs', status: 'error', error: ecmwf.reason?.message || 'Fallback failed', fetchTimeMs: Date.now() - startTime }
   }
 
-  const data = ecmwf.value
-  if (gfs.status === 'fulfilled') {
-    const gfsUv = new Map<string, number>()
-    gfs.value.times.forEach((t, i) => gfsUv.set(t, gfs.value.uvIndex[i]))
-    data.uvIndex = data.uvIndex.map((v, i) =>
-      v === null || v === undefined || isNaN(v) ? (gfsUv.get(data.times[i]) ?? v) : v
-    )
-  }
+  const data = gfs.status === 'fulfilled' ? fillMissingUv(ecmwf.value, gfs.value) : ecmwf.value
   return { modelName: 'ecmwf_ifs', status: 'success', data, fetchTimeMs: Date.now() - startTime }
 }
 
@@ -659,9 +664,27 @@ export async function fetchModelsWithBomFallback(
   return [...results, fallback]
 }
 
-/** True when BOM was requested but failed, so displayed forecasts come from another model. */
-export function isBomUnavailable(results: ModelFetchResult[] | undefined): boolean {
-  return !!results?.some(r => r.modelName === 'bom_access' && r.status === 'error')
+/**
+ * Pick the data to build a forecast from: the selected models that loaded or, when none
+ * did, a single substitute (ECMWF first) so the page is not left without a forecast.
+ */
+export function resolveSelectedModels(
+  results: ModelFetchResult[],
+  selected: ModelName[]
+): NormalizedWeatherData[] {
+  const available = getSuccessfulModels(results)
+  let models = available.filter(m => selected.includes(m.modelName as ModelName))
+  if (models.length === 0) {
+    models = [available.find(m => m.modelName === 'ecmwf_ifs') ?? available[0]].filter(Boolean)
+  }
+
+  // ECMWF has no UV index of its own, so borrow it when ECMWF is shown alone
+  if (models.length === 1 && models[0].modelName === 'ecmwf_ifs') {
+    const uvSource = available.find(m => m.modelName === 'gfs_seamless')
+      ?? available.find(m => m.modelName === 'bom_access')
+    if (uvSource) return [fillMissingUv(models[0], uvSource)]
+  }
+  return models
 }
 
 // ============================================================================

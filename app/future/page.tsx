@@ -4,35 +4,16 @@ import { PageContainer } from "@/components/page-container"
 import { TimeRangeFinder } from "@/components/time-range-finder"
 import { HourlyForecastTable } from "@/components/hourly-forecast-table"
 import { ForecastChart } from "@/components/forecast-chart"
-import { ModelSelector } from "@/components/model-selector"
-import useSWR from "swr"
-import { fetchModelsWithBomFallback, type ModelName, getSuccessfulModels } from "@/lib/model-fetcher"
-import { BomFallbackNotice } from "@/components/bom-fallback-notice"
+import { getModelDisplayName, type ModelName } from "@/lib/model-fetcher"
+import { useForecastModels } from "@/hooks/use-forecast-models"
+import { ModelFallbackNotice } from "@/components/model-fallback-notice"
 import { calculateKongWBGT, type WBGTParams } from "@/lib/kong-wbgt"
 import type { WeatherForecast, WeatherModelId } from "@/lib/types"
-import { Loader2, Settings } from "lucide-react"
+import { Loader2 } from "lucide-react"
 import { useState, useMemo, useEffect } from "react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { getLocationPreference, type LocationCoordinates } from "@/lib/utils"
 
-// Map model IDs from ModelSelector to ModelFetcher format
-const MODEL_ID_MAP: Record<string, ModelName> = {
-  'ecmwf': 'ecmwf_ifs',
-  'gfs': 'gfs_seamless',
-  'bom': 'bom_access',
-}
-
-// Models to use when multimodel is enabled
-const MULTIMODEL_IDS = ['bom', 'gfs', 'ecmwf']
-const SINGLE_MODEL_IDS = ['bom']
-
 export default function FuturePage() {
-  // Multimodel toggle state - default to false (BOM only)
-  const [multiModelEnabled, setMultiModelEnabled] = useState(false)
-  const [modelStatus, setModelStatus] = useState<Record<string, 'loading' | 'success' | 'error'>>({})
-  const [settingsOpen, setSettingsOpen] = useState(false)
-
   // Location preference state
   const [location, setLocation] = useState<LocationCoordinates>(getLocationPreference)
 
@@ -54,46 +35,19 @@ export default function FuturePage() {
     }
   }, [])
 
-  // Determine which models to fetch based on toggle
-  const enabledModels = multiModelEnabled ? MULTIMODEL_IDS : SINGLE_MODEL_IDS
-
-  // Fetch multi-model forecast data
-  const { data: modelResults, error: modelError, isLoading: modelsLoading } = useSWR(
-    ['future-forecast', enabledModels, location.lat, location.lon],
-    async () => {
-      const modelNames = enabledModels.map(id => MODEL_ID_MAP[id]).filter(Boolean) as ModelName[]
-
-      const loadingStatus: Record<string, 'loading' | 'success' | 'error'> = {}
-      enabledModels.forEach(id => {
-        loadingStatus[id] = 'loading'
-      })
-      setModelStatus(loadingStatus)
-
-      const results = await fetchModelsWithBomFallback(location.lat, location.lon, modelNames)
-
-      const newStatus: Record<string, 'loading' | 'success' | 'error'> = {}
-      results.forEach(result => {
-        const modelId = Object.keys(MODEL_ID_MAP).find(key => MODEL_ID_MAP[key] === result.modelName)
-        if (modelId) {
-          newStatus[modelId] = result.status === 'success' ? 'success' : 'error'
-        }
-      })
-      setModelStatus(newStatus)
-
-      return results
-    },
-    {
-      refreshInterval: 300000,
-      revalidateOnFocus: false,
-    }
-  )
+  // Forecast data, following the multi-model setting and the per-model toggles
+  const {
+    multiModelSetting,
+    selectedModels,
+    models: successfulModels,
+    multiModelEnabled,
+    error: modelError,
+    isLoading,
+  } = useForecastModels(location.lat, location.lon)
 
   // Calculate WBGT from multi-model data - extended to 48 hours
   // When multimodel is enabled: average input variables, then calculate WBGT
   const { forecast, activeModels, wbgtRange, rainRange, cloudRange } = useMemo(() => {
-    if (!modelResults) return { forecast: [] as WeatherForecast[], activeModels: [] as WeatherModelId[], wbgtRange: null, rainRange: null, cloudRange: null }
-
-    const successfulModels = getSuccessfulModels(modelResults)
     if (successfulModels.length === 0) return { forecast: [] as WeatherForecast[], activeModels: [] as WeatherModelId[], wbgtRange: null, rainRange: null, cloudRange: null }
 
     const modelIds = successfulModels.map(m => m.modelName) as WeatherModelId[]
@@ -124,7 +78,7 @@ export default function FuturePage() {
     const forecastData: WeatherForecast[] = limitedTimes.map((time, idx) => {
       const targetEpoch = Math.round(new Date(time).getTime() / 3600000) * 3600000
 
-      if (multiModelEnabled && successfulModels.length > 1) {
+      if (multiModelEnabled) {
         // MULTIMODEL: Average input variables, then calculate WBGT
         const tempValues: number[] = []
         const humidityValues: number[] = []
@@ -243,7 +197,7 @@ export default function FuturePage() {
           rain_chance: isNaN(avgPrecipProb) ? 0 : avgPrecipProb,
         } as WeatherForecast
       } else {
-        // SINGLE MODEL (BOM): Use values directly
+        // SINGLE MODEL: Use values directly
         const model = successfulModels[0]
         const mi = modelTimeMaps[0].get(targetEpoch) ?? idx
         const params: WBGTParams = {
@@ -288,9 +242,8 @@ export default function FuturePage() {
       rainRange: multiModelEnabled && rainRangeData.length > 0 ? rainRangeData : null,
       cloudRange: multiModelEnabled && cloudRangeData.length > 0 ? cloudRangeData : null,
     }
-  }, [modelResults, multiModelEnabled, location.lat, location.lon])
+  }, [successfulModels, multiModelEnabled, location.lat, location.lon])
 
-  const isLoading = modelsLoading || (!modelResults && !modelError)
   const hasError = modelError
 
   // Filter to 3-hour intervals for chart display
@@ -312,7 +265,14 @@ export default function FuturePage() {
 
       {!isLoading && !hasError && forecast.length > 0 && (
         <div className="space-y-4">
-          <BomFallbackNotice modelResults={modelResults} multiModelEnabled={multiModelEnabled} />
+          <ModelFallbackNotice selectedModels={selectedModels} models={successfulModels} />
+
+          {multiModelSetting && (
+            <p className="text-sm text-muted-foreground">
+              {multiModelEnabled ? "Averaging" : "Using"}{" "}
+              {successfulModels.map(m => getModelDisplayName(m.modelName as ModelName)).join(", ")}
+            </p>
+          )}
 
           {/* 48-Hour Forecast Chart - 3-hour intervals */}
           <ForecastChart
@@ -334,35 +294,6 @@ export default function FuturePage() {
             cloudRange={cloudRange}
             multiModelEnabled={multiModelEnabled}
           />
-
-          {/* Model Selector - at bottom */}
-          <Collapsible open={settingsOpen} onOpenChange={setSettingsOpen}>
-            <Card>
-              <CardHeader className="pb-3">
-                <CollapsibleTrigger className="flex items-center justify-between w-full group">
-                  <CardTitle className="text-base flex items-center gap-2">
-                    <Settings className="h-4 w-4" />
-                    Forecast Models
-                    <span className="text-xs text-muted-foreground font-normal">
-                      ({multiModelEnabled ? '3 models' : 'BOM only'})
-                    </span>
-                  </CardTitle>
-                  <div className="text-xs text-muted-foreground group-hover:text-foreground transition-colors">
-                    {settingsOpen ? 'Hide' : 'Show'}
-                  </div>
-                </CollapsibleTrigger>
-              </CardHeader>
-              <CollapsibleContent>
-                <CardContent>
-                  <ModelSelector
-                    multiModelEnabled={multiModelEnabled}
-                    onMultiModelChange={setMultiModelEnabled}
-                    modelStatus={modelStatus}
-                  />
-                </CardContent>
-              </CollapsibleContent>
-            </Card>
-          </Collapsible>
         </div>
       )}
 
