@@ -2,7 +2,7 @@
  * Multi-Model Weather Data Fetcher
  *
  * Fetches weather forecast data from multiple models in parallel:
- * - Open-Meteo models (ECMWF, ICON, JMA, UKMO)
+ * - Open-Meteo models (ECMWF, GFS, ICON)
  * - BOM ACCESS-G via Cloudflare Worker proxy
  *
  * Features:
@@ -78,7 +78,7 @@ export interface BomProxyResponse {
   }
 }
 
-export type ModelName = 'ecmwf_ifs' | 'gfs_seamless' | 'bom_access'
+export type ModelName = 'ecmwf_ifs' | 'gfs_seamless' | 'icon_seamless' | 'bom_access'
 
 export interface ModelConfig {
   name: ModelName
@@ -110,6 +110,12 @@ export const MODEL_CONFIGS: Record<ModelName, ModelConfig> = {
     endpoint: 'https://api.open-meteo.com/v1/forecast',
     requiresProxy: false
   },
+  icon_seamless: {
+    name: 'icon_seamless',
+    displayName: 'ICON',
+    endpoint: 'https://api.open-meteo.com/v1/forecast',
+    requiresProxy: false
+  },
   bom_access: {
     name: 'bom_access',
     displayName: 'BOM ACCESS-G',
@@ -119,6 +125,19 @@ export const MODEL_CONFIGS: Record<ModelName, ModelConfig> = {
 }
 
 export const ALL_MODELS: ModelName[] = Object.keys(MODEL_CONFIGS) as ModelName[]
+
+/**
+ * Models whose own solar forecast is used. The others only carry borrowed values, which
+ * must not be averaged in as if they were an independent forecast:
+ * - BOM has no solar, so it carries Open-Meteo's default blend
+ * - ICON's solar is left out because it reads low around Sydney (54 W/m² below Himawari,
+ *   Sep-Nov 2026); see fillBorrowedSolar
+ */
+const OWN_SOLAR_MODELS: string[] = ['ecmwf_ifs', 'gfs_seamless']
+
+export function hasOwnSolar(modelName: string): boolean {
+  return OWN_SOLAR_MODELS.includes(modelName)
+}
 
 // Rate limiting configuration
 const RATE_LIMIT_KEY_PREFIX = 'weather_api_calls_'
@@ -242,10 +261,9 @@ function buildOpenMeteoUrl(modelName: ModelName, lat: number, lon: number): stri
       'dew_point_2m',
       'apparent_temperature',
       'wind_speed_10m',
-      'shortwave_radiation',
-      'shortwave_radiation_instant',
-      'direct_radiation_instant',
-      'diffuse_radiation_instant',
+      ...(hasOwnSolar(modelName)
+        ? ['shortwave_radiation', 'shortwave_radiation_instant', 'direct_radiation_instant', 'diffuse_radiation_instant']
+        : []),
       'uv_index',
       'cloud_cover',
       'precipitation_probability'
@@ -418,6 +436,14 @@ function normalizeTimestamp(timestamp: string): string {
   return timestamp + ':00Z'
 }
 
+/**
+ * Open-Meteo marks hours past the end of a model run with null. Convert to NaN so they are
+ * skipped when averaging: isNaN(null) is false, and arithmetic treats null as 0.
+ */
+function toNumbers(values: (number | null)[] | undefined, length: number): number[] {
+  return values ? values.map(v => v ?? NaN) : new Array(length).fill(NaN)
+}
+
 export function normalizeModelData(modelName: ModelName, rawData: OpenMeteoResponse | BomProxyResponse): NormalizedWeatherData {
   const hourly = rawData.hourly
 
@@ -428,32 +454,32 @@ export function normalizeModelData(modelName: ModelName, rawData: OpenMeteoRespo
   const length = times.length
 
   // Prefer instant radiation values over hourly averages for WBGT calculation
-  const solarRad = hourly.shortwave_radiation_instant || hourly.shortwave_radiation || new Array(length).fill(NaN)
+  const solarRad = toNumbers(hourly.shortwave_radiation_instant || hourly.shortwave_radiation, length)
 
   // Wind speed unit conversion:
-  // - Open-Meteo models (ECMWF, GFS) return wind_speed_10m in km/h by default
+  // - Open-Meteo models (ECMWF, GFS, ICON) return wind_speed_10m in km/h by default
   // - BOM worker already converts to m/s
   // We need to convert Open-Meteo km/h to m/s for consistent WBGT calculation
-  const rawWindSpeed = hourly.wind_speed_10m || new Array(length).fill(NaN)
+  const rawWindSpeed = toNumbers(hourly.wind_speed_10m, length)
   const isBomModel = modelName === 'bom_access'
   const windSpeed = isBomModel
     ? rawWindSpeed  // BOM already provides m/s
-    : rawWindSpeed.map((v: number) => isNaN(v) ? NaN : v / 3.6)  // Convert km/h to m/s
+    : rawWindSpeed.map(v => v / 3.6)  // Convert km/h to m/s
 
   return {
     modelName,
     times,
-    temperature: hourly.temperature_2m || new Array(length).fill(NaN),
-    humidity: hourly.relative_humidity_2m || new Array(length).fill(NaN),
+    temperature: toNumbers(hourly.temperature_2m, length),
+    humidity: toNumbers(hourly.relative_humidity_2m, length),
     windSpeed,
     solarRadiation: solarRad,
-    directRadiation: hourly.direct_radiation_instant || new Array(length).fill(NaN),
-    diffuseRadiation: hourly.diffuse_radiation_instant || new Array(length).fill(NaN),
-    uvIndex: hourly.uv_index || new Array(length).fill(NaN),
-    dewPoint: hourly.dew_point_2m || new Array(length).fill(NaN),
-    apparentTemp: hourly.apparent_temperature || new Array(length).fill(NaN),
-    cloudCover: hourly.cloud_cover || new Array(length).fill(NaN),
-    precipitationProbability: hourly.precipitation_probability || new Array(length).fill(0)
+    directRadiation: toNumbers(hourly.direct_radiation_instant, length),
+    diffuseRadiation: toNumbers(hourly.diffuse_radiation_instant, length),
+    uvIndex: toNumbers(hourly.uv_index, length),
+    dewPoint: toNumbers(hourly.dew_point_2m, length),
+    apparentTemp: toNumbers(hourly.apparent_temperature, length),
+    cloudCover: toNumbers(hourly.cloud_cover, length),
+    precipitationProbability: hourly.precipitation_probability ? toNumbers(hourly.precipitation_probability, length) : new Array(length).fill(0)
   }
 }
 
@@ -590,16 +616,37 @@ export async function fetchAllModels(
 // BOM Fallback
 // ============================================================================
 
-/** Copy of `data` with missing UV values taken from `source`, matched by timestamp. */
-function fillMissingUv(data: NormalizedWeatherData, source: NormalizedWeatherData): NormalizedWeatherData {
-  const sourceUv = new Map<number, number>()
-  source.times.forEach((t, i) => sourceUv.set(new Date(t).getTime(), source.uvIndex[i]))
-  return {
-    ...data,
-    uvIndex: data.uvIndex.map((v, i) =>
-      v === null || v === undefined || isNaN(v) ? (sourceUv.get(new Date(data.times[i]).getTime()) ?? v) : v
-    )
+type FillableField = 'uvIndex' | 'solarRadiation' | 'directRadiation' | 'diffuseRadiation'
+
+/** Copy of `data` with missing values of `fields` taken from `source`, matched by timestamp. */
+function fillMissing(
+  data: NormalizedWeatherData,
+  source: NormalizedWeatherData,
+  fields: FillableField[]
+): NormalizedWeatherData {
+  const sourceIndex = new Map<number, number>()
+  source.times.forEach((t, i) => sourceIndex.set(roundToHour(timestampToEpoch(t)), i))
+
+  const filled = { ...data }
+  for (const field of fields) {
+    filled[field] = data[field].map((v, i) => {
+      if (!isNaN(v)) return v
+      const si = sourceIndex.get(roundToHour(timestampToEpoch(data.times[i])))
+      return si === undefined ? v : source[field][si]
+    })
   }
+  return filled
+}
+
+function fillMissingUv(data: NormalizedWeatherData, source: NormalizedWeatherData): NormalizedWeatherData {
+  return fillMissing(data, source, ['uvIndex'])
+}
+
+/** Give ICON the solar forecast it is fetched without: ECMWF's, then GFS's, then BOM's blend. */
+function fillBorrowedSolar(data: NormalizedWeatherData, available: NormalizedWeatherData[]): NormalizedWeatherData {
+  return ['ecmwf_ifs', 'gfs_seamless', 'bom_access']
+    .flatMap(name => available.filter(m => m.modelName === name))
+    .reduce((acc, source) => fillMissing(acc, source, ['solarRadiation', 'directRadiation', 'diffuseRadiation']), data)
 }
 
 /**
@@ -678,11 +725,13 @@ export function resolveSelectedModels(
     models = [available.find(m => m.modelName === 'ecmwf_ifs') ?? available[0]].filter(Boolean)
   }
 
-  // ECMWF has no UV index of its own, so borrow it when ECMWF is shown alone
-  if (models.length === 1 && models[0].modelName === 'ecmwf_ifs') {
+  models = models.map(m => (m.modelName === 'icon_seamless' ? fillBorrowedSolar(m, available) : m))
+
+  // ECMWF and ICON have no UV index of their own, so borrow it when no shown model has one
+  if (models.every(m => m.modelName === 'ecmwf_ifs' || m.modelName === 'icon_seamless')) {
     const uvSource = available.find(m => m.modelName === 'gfs_seamless')
       ?? available.find(m => m.modelName === 'bom_access')
-    if (uvSource) return [fillMissingUv(models[0], uvSource)]
+    if (uvSource) return models.map(m => fillMissingUv(m, uvSource))
   }
   return models
 }

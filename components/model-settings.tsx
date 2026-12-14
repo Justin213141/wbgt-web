@@ -35,7 +35,7 @@ export function ModelSettings() {
             <Label htmlFor="multimodel-toggle">Multi-model ensemble</Label>
             <p className="text-sm text-muted-foreground">
               {multiModelEnabled
-                ? "Averaging BOM ACCESS, GFS and ECMWF. Turn individual models on or off on the Today page."
+                ? "Averaging BOM ACCESS, GFS, ECMWF and ICON. Turn individual models on or off on the Today page."
                 : "Using BOM ACCESS only"}
             </p>
           </div>

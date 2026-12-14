@@ -33,7 +33,7 @@ export interface WBGTZoneInfo {
 }
 
 // Weather model identifiers
-export type WeatherModelId = 'ecmwf_ifs' | 'gfs_seamless' | 'bom_access'
+export type WeatherModelId = 'ecmwf_ifs' | 'gfs_seamless' | 'icon_seamless' | 'bom_access'
 
 // Model metadata
 export interface WeatherModelInfo {
@@ -119,6 +119,13 @@ export const WEATHER_MODELS: Record<WeatherModelId, WeatherModelInfo> = {
     source: 'NOAA/NCEP',
     color: '#3b82f6',
     description: 'US global model'
+  },
+  icon_seamless: {
+    id: 'icon_seamless',
+    name: 'ICON',
+    source: 'DWD',
+    color: '#a855f7',
+    description: 'German global model (solar from ECMWF)'
   },
   bom_access: {
     id: 'bom_access',
