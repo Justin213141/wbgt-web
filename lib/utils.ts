@@ -151,3 +151,57 @@ export function getSydneyHour(timestamp: string): number {
   // No timezone info - assume hour is already local
   return hour
 }
+
+// ============================================
+// Time formatting
+// All times are shown in the browser's local time as "2:00 PM", matching how
+// timestamps are parsed (parseApiDate / new Date).
+// ============================================
+
+const toDate = (input: string | Date): Date => (typeof input === 'string' ? parseApiDate(input) : input)
+
+/** "2:00 PM" */
+export function formatTime(input: string | Date): string {
+  return toDate(input)
+    .toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', hour12: true })
+    .replace(/\s+/g, ' ')
+    .toUpperCase()
+}
+
+/** "Today", "Tomorrow", or the short weekday ("Mon") relative to now */
+export function formatDayLabel(input: string | Date, now: Date = new Date()): string {
+  const d = toDate(input)
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const days = Math.round((startOf(d) - startOf(now)) / 86_400_000)
+  if (days === 0) return 'Today'
+  if (days === 1) return 'Tomorrow'
+  if (days === -1) return 'Yesterday'
+  return d.toLocaleDateString('en-AU', { weekday: 'short' })
+}
+
+/** "Mon 2:00 PM" (short weekday, always) */
+export function formatDayTime(input: string | Date): string {
+  const d = toDate(input)
+  return `${d.toLocaleDateString('en-AU', { weekday: 'short' })} ${formatTime(d)}`
+}
+
+/** "Sun 20 Dec" */
+export function formatShortDate(input: string | Date): string {
+  const d = toDate(input)
+  return `${d.toLocaleDateString('en-AU', { weekday: 'short' })} ${d.getDate()} ${d.toLocaleDateString('en-AU', { month: 'short' })}`
+}
+
+/** "2:00 PM – 5:00 PM"; a single time when start and end are the same */
+export function formatTimeRange(start: string | Date, end: string | Date): string {
+  const a = formatTime(start)
+  const b = formatTime(end)
+  return a === b ? a : `${a} – ${b}`
+}
+
+/** Time-zone abbreviation for the displayed (browser-local) time, e.g. "AEDT" or "AEST" */
+export function getTimeZoneAbbr(input: string | Date = new Date()): string {
+  const part = new Intl.DateTimeFormat('en-AU', { timeZoneName: 'short' })
+    .formatToParts(toDate(input))
+    .find(p => p.type === 'timeZoneName')
+  return part?.value ?? ''
+}
