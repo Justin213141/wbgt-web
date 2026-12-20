@@ -1,5 +1,7 @@
 # Solar Zenith Angle Calculation Fix
 
+> Historical note about the Python implementation in another project (`weather/`). Those files and commands do not exist in this repo; the calculation here is in `lib/kong-wbgt.ts`.
+
 **Date**: December 8, 2025
 **File**: `weather/kong_wbgt.py`
 **Impact**: Improved WBGT calculation accuracy for all activities
