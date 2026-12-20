@@ -7,30 +7,15 @@ import useSWR from "swr"
 import { fetchObservations } from "@/lib/api"
 import type { WeatherObservation } from "@/lib/types"
 import { Loader2 } from "lucide-react"
-import { useState, useEffect } from "react"
-import { getLocationPreference, type LocationCoordinates } from "@/lib/utils"
+import { useActiveLocation } from "@/hooks/use-active-location"
+import { formatTime, formatDayLabel, parseApiDate } from "@/lib/utils"
+
+const ROW_COUNT = 16
+
+const obsTime = (o: WeatherObservation) => parseApiDate(o.timestamp || o.localTimestamp)
 
 export default function PastPage() {
-  // Location preference state
-  const [location, setLocation] = useState<LocationCoordinates>(getLocationPreference)
-
-  // Load location preference from localStorage on mount and listen for changes
-  useEffect(() => {
-    const updateLocation = () => {
-      setLocation(getLocationPreference())
-    }
-
-    // Listen for storage events (when location changes in settings)
-    window.addEventListener('storage', updateLocation)
-
-    // Also listen for custom event when location is updated in the same tab
-    window.addEventListener('locationPreferenceChanged', updateLocation)
-
-    return () => {
-      window.removeEventListener('storage', updateLocation)
-      window.removeEventListener('locationPreferenceChanged', updateLocation)
-    }
-  }, [])
+  const location = useActiveLocation()
 
   const { data: observations, error } = useSWR<WeatherObservation[]>(
     ['recent-observations', location.lat, location.lon],
@@ -56,16 +41,23 @@ export default function PastPage() {
     }
   }
 
-  // Sort observations by timestamp (most recent first) and get last 16 hours
-  const sortedObservations = normalizedObservations.sort((a, b) => {
-    const dateA = new Date(a.timestamp || a.localTimestamp || 0)
-    const dateB = new Date(b.timestamp || b.localTimestamp || 0)
-    return dateB.getTime() - dateA.getTime()
-  })
-  const recentData = sortedObservations.slice(0, 16)
+  // Newest first (sort a copy; the SWR data must not be mutated)
+  const recentData = [...normalizedObservations]
+    .sort((a, b) => obsTime(b).getTime() - obsTime(a).getTime())
+    .slice(0, ROW_COUNT)
+
+  let description = "Recent observations"
+  if (recentData.length > 0) {
+    const newest = obsTime(recentData[0])
+    const oldest = obsTime(recentData[recentData.length - 1])
+    const crossesMidnight = newest.toDateString() !== oldest.toDateString()
+    const label = (d: Date) =>
+      crossesMidnight ? `${formatDayLabel(d)} ${formatTime(d)}` : formatTime(d)
+    description = `Observations from ${label(oldest)} to ${label(newest)}`
+  }
 
   return (
-    <PageContainer title="Past" description="Past 16 hours of observations">
+    <PageContainer title="Past" description={description}>
       {hasError && (
         <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-destructive">
           Failed to load recent weather data. Please try again later.
