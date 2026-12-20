@@ -25,3 +25,5 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+# next dev output (distDir is docs/, so dev runs write here; never deploy it)
+/docs/dev/

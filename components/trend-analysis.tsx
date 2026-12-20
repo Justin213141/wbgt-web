@@ -109,10 +109,16 @@ export function TrendAnalysis({ data }: TrendAnalysisProps) {
     humidity: isNum(item.humidity) ? item.humidity : null,
   }))
 
-  const roundedDomain = (pad: number): [(min: number) => number, (max: number) => number] => [
-    (min) => Math.floor(min - pad),
-    (max) => Math.ceil(max + pad),
-  ]
+  // Whole-number, evenly spaced ticks so labels match their gridline positions
+  const axisFor = (key: "wbgt" | "temperature" | "humidity", pad: number) => {
+    const vals = chartData.map((d) => d[key]).filter(isNum)
+    if (vals.length === 0) return { domain: [0, 1] as [number, number], ticks: [0, 1] }
+    const lo = Math.floor(Math.min(...vals) - pad)
+    const hi = Math.ceil(Math.max(...vals) + pad)
+    const step = Math.max(1, Math.ceil((hi - lo) / 3))
+    const ticks = [lo, lo + step, lo + 2 * step, lo + 3 * step]
+    return { domain: [lo, lo + 3 * step] as [number, number], ticks }
+  }
 
   const tooltipStyle = {
     backgroundColor: "var(--popover)",
@@ -180,7 +186,9 @@ export function TrendAnalysis({ data }: TrendAnalysisProps) {
         </CardHeader>
         <CardContent>
           <div className="space-y-8">
-            {charts.map((c) => (
+            {charts.map((c) => {
+              const axis = axisFor(c.key as "wbgt" | "temperature" | "humidity", c.pad)
+              return (
               <div key={c.key}>
                 <h4 className="text-sm font-semibold mb-3 text-muted-foreground">{c.title}</h4>
                 <ResponsiveContainer width="100%" height={120}>
@@ -190,7 +198,8 @@ export function TrendAnalysis({ data }: TrendAnalysisProps) {
                     <YAxis
                       stroke="#6b7280"
                       style={{ fontSize: "11px" }}
-                      domain={roundedDomain(c.pad)}
+                      domain={axis.domain}
+                      ticks={axis.ticks}
                       allowDecimals={false}
                     />
                     <Tooltip
@@ -208,7 +217,8 @@ export function TrendAnalysis({ data }: TrendAnalysisProps) {
                   </LineChart>
                 </ResponsiveContainer>
               </div>
-            ))}
+              )
+            })}
           </div>
         </CardContent>
       </Card>

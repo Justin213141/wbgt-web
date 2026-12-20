@@ -60,7 +60,7 @@ export function Navigation() {
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "flex flex-col items-center gap-1 px-3 py-3 text-xs font-medium transition-colors",
-                  isActive ? "text-blue-700" : "text-muted-foreground",
+                  isActive ? "text-primary" : "text-muted-foreground",
                 )}
               >
                 <Icon className="h-5 w-5" />
