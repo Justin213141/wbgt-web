@@ -167,3 +167,19 @@ export function setActiveLocation(location: SavedLocation): void {
 export function generateLocationId(name: string, lat: number, lon: number): string {
   return `${name.toLowerCase().replace(/\s+/g, '_')}_${lat.toFixed(2)}_${lon.toFixed(2)}`
 }
+
+/**
+ * Clear the active location so the app falls back to the default
+ */
+export function clearActiveLocation(): void {
+  localStorage.removeItem(ACTIVE_LOCATION_KEY)
+  window.dispatchEvent(new Event('locationPreferenceChanged'))
+}
+
+/**
+ * Whether an active location has been stored (false means the default is in use)
+ */
+export function hasActiveLocation(): boolean {
+  if (typeof window === 'undefined') return false
+  return localStorage.getItem(ACTIVE_LOCATION_KEY) !== null
+}

@@ -3,120 +3,58 @@
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card"
 import type { WeatherForecast } from "@/lib/types"
 import {
-  getWBGTZone,
+  RAIN_TEXT_CLASS,
   getWbgtTextColor,
+  getWbgtZoneDotColor,
   getTemperatureTextColor,
   getSolarRadiationTextColor,
   getDewPointTextColor,
   getUvIndexTextColor,
   getWindSpeedTextColor,
-  getCloudCoverTextColor
+  getCloudCoverTextColor,
+  msToKmh,
 } from "@/lib/weather-utils"
-import { parseApiDate } from "@/lib/utils"
+import { cn, formatShortDate, formatTime, parseApiDate } from "@/lib/utils"
+import type { ForecastRanges, MetricRange } from "@/hooks/use-forecast-series"
 
 interface HourlyForecastTableProps {
   data: WeatherForecast[]
   title?: string
+  /** Show every Nth hour of `data` */
   intervalHours?: number
-  wbgtRange?: { min: number; max: number }[] | null
-  rainRange?: { min: number; max: number }[] | null
-  cloudRange?: { min: number; max: number }[] | null
-  multiModelEnabled?: boolean
+  /** Per-hour model spread, aligned with `data` (the hook's `ranges`); null for a single model */
+  ranges?: ForecastRanges | null
 }
 
-export function HourlyForecastTable({
-  data,
-  title = "Detailed Forecast",
-  intervalHours = 1,
-  wbgtRange,
-  rainRange,
-  cloudRange,
-  multiModelEnabled
-}: HourlyForecastTableProps) {
-  // Filter data to show only every N hours if interval > 1
-  const filteredData = intervalHours > 1
-    ? data.filter((_, index) => index % intervalHours === 0)
-    : data
+const isNum = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v)
 
-  // Filter wbgtRange to match the filtered data
-  const filteredRange = wbgtRange && intervalHours > 1
-    ? wbgtRange.filter((_, index) => index % intervalHours === 0)
-    : wbgtRange
+/** Whole number, or "–" when missing */
+const fmt = (v: number | null | undefined) => (isNum(v) ? v.toFixed(0) : "–")
 
-  // Filter rainRange to match the filtered data
-  const filteredRainRange = rainRange && intervalHours > 1
-    ? rainRange.filter((_, index) => index % intervalHours === 0)
-    : rainRange
-
-  // Filter cloudRange to match the filtered data
-  const filteredCloudRange = cloudRange && intervalHours > 1
-    ? cloudRange.filter((_, index) => index % intervalHours === 0)
-    : cloudRange
-
-  const formatTime = (timestamp: string) => {
-    const date = parseApiDate(timestamp)
-    return date.toLocaleTimeString("en-AU", { hour: "numeric", hour12: true })
-  }
-
-  const formatDate = (timestamp: string) => {
-    const date = parseApiDate(timestamp)
-    return date.toLocaleDateString("en-AU", { weekday: "short", day: "numeric" })
-  }
-
-  // Format WBGT with range if multimodel is enabled
-  const formatWbgtValue = (wbgt: number, index: number) => {
-    const mainValue = (wbgt ?? 0).toFixed(0)
-    if (multiModelEnabled && filteredRange && filteredRange[index]) {
-      const range = filteredRange[index]
-      const rangeMin = range.min.toFixed(0)
-      const rangeMax = range.max.toFixed(0)
-      return (
-        <span>
-          {mainValue}°
-          <span className="text-[10px] ml-0.5 opacity-60">({rangeMin}-{rangeMax})</span>
+/** Value with the model spread beneath it in muted 11px text when there is one */
+function Value({ value, range }: { value: number | null | undefined; range?: MetricRange }) {
+  const showRange = isNum(value) && range && isNum(range.min) && isNum(range.max) && fmt(range.min) !== fmt(range.max)
+  return (
+    <>
+      {fmt(value)}
+      {showRange && (
+        <span className="ml-1 text-[11px] font-normal text-muted-foreground">
+          ({fmt(range.min)}-{fmt(range.max)})
         </span>
-      )
-    }
-    return <span>{mainValue}°</span>
-  }
+      )}
+    </>
+  )
+}
 
-  // Format rain chance with range if multimodel is enabled
-  const formatRainValue = (rain: number, index: number) => {
-    const mainValue = (rain ?? 0).toFixed(0)
-    if (multiModelEnabled && filteredRainRange && filteredRainRange[index]) {
-      const range = filteredRainRange[index]
-      const rangeMin = range.min.toFixed(0)
-      const rangeMax = range.max.toFixed(0)
-      return (
-        <span>
-          {mainValue}%
-          <span className="text-[10px] ml-0.5 opacity-60">({rangeMin}-{rangeMax})</span>
-        </span>
-      )
-    }
-    return <span>{mainValue}%</span>
-  }
+const HEADERS = ["WBGT °C", "Temp °C", "Humidity %", "Dew pt °C", "Wind km/h", "Solar W/m²", "Cloud %", "UV", "Rain %"]
 
-  // Format cloud cover with range if multimodel is enabled
-  const formatCloudValue = (cloud: number, index: number) => {
-    const mainValue = (cloud ?? 0).toFixed(0)
-    if (multiModelEnabled && filteredCloudRange && filteredCloudRange[index]) {
-      const range = filteredCloudRange[index]
-      const rangeMin = range.min.toFixed(0)
-      const rangeMax = range.max.toFixed(0)
-      return (
-        <span>
-          {mainValue}%
-          <span className="text-[10px] ml-0.5 opacity-60">({rangeMin}-{rangeMax})</span>
-        </span>
-      )
-    }
-    return <span>{mainValue}%</span>
-  }
+export function HourlyForecastTable({ data, title = "Detailed Forecast", intervalHours = 1, ranges }: HourlyForecastTableProps) {
+  // Keep each row's index in the full hourly series so its range stays aligned
+  const rows = data
+    .map((hour, hourIndex) => ({ hour, hourIndex }))
+    .filter(({ hourIndex }) => hourIndex % intervalHours === 0)
 
-  // Track date changes to show date headers
-  let lastDate = ""
-  let lastHour = -1
+  let lastDay = ""
 
   return (
     <Card>
@@ -127,62 +65,69 @@ export function HourlyForecastTable({
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-border bg-muted/30">
-                <th className="text-left p-2 font-medium text-xs sticky left-0 bg-muted/30 z-10 min-w-[80px]">Time</th>
-                <th className="text-left p-2 font-medium text-xs">WBGT</th>
-                <th className="text-left p-2 font-medium text-xs">Temp</th>
-                <th className="text-left p-2 font-medium text-xs">Humidity</th>
-                <th className="text-left p-2 font-medium text-xs">Dew Pt</th>
-                <th className="text-left p-2 font-medium text-xs">Wind</th>
-                <th className="text-left p-2 font-medium text-xs">Solar</th>
-                <th className="text-left p-2 font-medium text-xs">Cloud</th>
-                <th className="text-left p-2 font-medium text-xs">UV</th>
-                <th className="text-left p-2 font-medium text-xs">Rain</th>
+              <tr className="border-b border-border">
+                <th className="sticky left-0 z-10 min-w-[88px] bg-muted p-2 text-left text-xs font-medium">Time</th>
+                {HEADERS.map(header => (
+                  <th key={header} className="whitespace-nowrap bg-muted p-2 text-left text-xs font-medium">
+                    {header}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {filteredData.map((hour, index) => {
-                const zone = getWBGTZone(hour.wbgt ?? 0)
-                const zoneColor =
-                  zone.level === 0 ? "#22c55e" : zone.level === 1 ? "#eab308" : zone.level === 2 ? "#f97316" : "#ef4444"
+              {rows.map(({ hour, hourIndex }, rowIndex) => {
+                const wbgt = hour.wbgt
+                const windKmh = msToKmh(hour.wind_speed_ms)
 
-                const currentDate = formatDate(hour.localTimestamp)
-                const parsedDate = parseApiDate(hour.localTimestamp)
-                const currentHour = parsedDate.getHours()
-
-                // Show date when: date changes OR at midnight (hour 0)
-                const dateChanged = currentDate !== lastDate
-                const isMidnight = currentHour === 0
-                const showDate = dateChanged || (isMidnight && index > 0)
-
-                // Add thick border at day boundary (when hour wraps from late to early)
-                const isDayBoundary = index > 0 && currentHour < lastHour
-
-                lastDate = currentDate
-                lastHour = currentHour
+                const day = parseApiDate(hour.localTimestamp).toDateString()
+                const dayChanged = day !== lastDay
+                const isDayBoundary = dayChanged && rowIndex > 0
+                lastDay = day
 
                 return (
-                  <tr key={index} className={`border-b border-border/50 hover:bg-muted/30 ${isDayBoundary ? 'border-t-2 border-t-gray-300' : ''}`}>
-                    <td className="p-2 sticky left-0 bg-background z-10 min-w-[80px]">
-                      <div className="font-medium text-xs">
-                        {showDate && <span className="text-muted-foreground mr-1">{currentDate}</span>}
-                        {formatTime(hour.localTimestamp)}
-                      </div>
+                  <tr
+                    key={hourIndex}
+                    className={cn("border-b border-border/50 hover:bg-muted/30", isDayBoundary && "border-t-2 border-t-gray-300")}
+                  >
+                    <td className="sticky left-0 z-10 min-w-[88px] whitespace-nowrap bg-background p-2">
+                      {dayChanged && (
+                        <div className="text-[11px] text-muted-foreground">{formatShortDate(hour.localTimestamp)}</div>
+                      )}
+                      <div className="text-xs font-medium">{formatTime(hour.localTimestamp)}</div>
                     </td>
                     <td className="p-2">
                       <div className="flex items-center gap-1">
-                        <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: zoneColor }} />
-                        <span className={`font-medium text-xs ${getWbgtTextColor(hour.wbgt ?? 0)}`}>{formatWbgtValue(hour.wbgt ?? 0, index)}</span>
+                        {isNum(wbgt) && (
+                          <span
+                            className="inline-block h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: getWbgtZoneDotColor(wbgt) }}
+                          />
+                        )}
+                        <span className={cn("whitespace-nowrap text-xs font-medium", isNum(wbgt) && getWbgtTextColor(wbgt))}>
+                          <Value value={wbgt} range={ranges?.wbgt[hourIndex]} />
+                        </span>
                       </div>
                     </td>
-                    <td className={`p-2 text-xs ${getTemperatureTextColor(hour.temperature ?? 0)}`}>{(hour.temperature ?? 0).toFixed(0)}°</td>
-                    <td className="p-2 text-xs">{(hour.humidity ?? 0).toFixed(0)}%</td>
-                    <td className={`p-2 text-xs ${getDewPointTextColor(hour.dew_point ?? 0)}`}>{hour.dew_point?.toFixed(0) ?? '-'}°</td>
-                    <td className={`p-2 text-xs ${getWindSpeedTextColor((hour.wind_speed_ms ?? 0) * 3.6)}`}>{((hour.wind_speed_ms ?? 0) * 3.6).toFixed(0)}</td>
-                    <td className={`p-2 text-xs ${getSolarRadiationTextColor(hour.solar_radiation ?? 0)}`}>{hour.solar_radiation?.toFixed(0) ?? '-'}</td>
-                    <td className={`p-2 text-xs ${getCloudCoverTextColor(hour.cloud_cover ?? 0)}`}>{formatCloudValue(hour.cloud_cover ?? 0, index)}</td>
-                    <td className={`p-2 text-xs ${getUvIndexTextColor(hour.uv_index ?? 0)}`}>{hour.uv_index?.toFixed(0) ?? '-'}</td>
-                    <td className="p-2 text-xs text-blue-600">{formatRainValue(hour.rain_chance ?? 0, index)}</td>
+                    <td className={cn("p-2 text-xs", isNum(hour.temperature) && getTemperatureTextColor(hour.temperature))}>
+                      {fmt(hour.temperature)}
+                    </td>
+                    <td className="p-2 text-xs">{fmt(hour.humidity)}</td>
+                    <td className={cn("p-2 text-xs", isNum(hour.dew_point) && getDewPointTextColor(hour.dew_point))}>
+                      {fmt(hour.dew_point)}
+                    </td>
+                    <td className={cn("p-2 text-xs", isNum(windKmh) && getWindSpeedTextColor(windKmh))}>{fmt(windKmh)}</td>
+                    <td className={cn("p-2 text-xs", isNum(hour.solar_radiation) && getSolarRadiationTextColor(hour.solar_radiation))}>
+                      {fmt(hour.solar_radiation)}
+                    </td>
+                    <td className={cn("whitespace-nowrap p-2 text-xs", isNum(hour.cloud_cover) && getCloudCoverTextColor(hour.cloud_cover))}>
+                      <Value value={hour.cloud_cover} range={ranges?.cloud_cover[hourIndex]} />
+                    </td>
+                    <td className={cn("p-2 text-xs", isNum(hour.uv_index) && getUvIndexTextColor(hour.uv_index))}>
+                      {fmt(hour.uv_index)}
+                    </td>
+                    <td className={cn("whitespace-nowrap p-2 text-xs", RAIN_TEXT_CLASS)}>
+                      <Value value={hour.rain_chance} range={ranges?.rain_chance[hourIndex]} />
+                    </td>
                   </tr>
                 )
               })}

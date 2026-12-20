@@ -7,7 +7,7 @@ export default function Home() {
   const router = useRouter()
 
   useEffect(() => {
-    router.push("/today")
+    router.replace("/today")
   }, [router])
 
   return null
