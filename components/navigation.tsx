@@ -18,7 +18,7 @@ export function Navigation() {
   return (
     <>
       {/* Desktop Sidebar */}
-      <nav className="hidden lg:flex lg:fixed lg:left-0 lg:top-0 lg:h-screen lg:w-64 lg:flex-col lg:border-r lg:border-border lg:bg-card lg:p-6">
+      <nav aria-label="Main" className="hidden lg:flex lg:fixed lg:left-0 lg:top-0 lg:h-screen lg:w-64 lg:flex-col lg:border-r lg:border-border lg:bg-card lg:p-6">
         <div className="mb-8">
           <h1 className="text-balance text-2xl font-bold tracking-tight text-foreground">WBGT Dashboard</h1>
           <p className="mt-1 text-pretty text-sm text-muted-foreground">Heat stress monitoring</p>
@@ -31,6 +31,7 @@ export function Navigation() {
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "flex items-center gap-3 rounded-lg px-4 py-3 text-sm font-medium transition-colors",
                   isActive
@@ -47,7 +48,7 @@ export function Navigation() {
       </nav>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-card lg:hidden">
+      <nav aria-label="Main" className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-card lg:hidden">
         <div className="flex items-center justify-around">
           {navItems.map((item) => {
             const Icon = item.icon
@@ -56,9 +57,10 @@ export function Navigation() {
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "flex flex-col items-center gap-1 px-3 py-3 text-xs font-medium transition-colors",
-                  isActive ? "text-primary" : "text-muted-foreground",
+                  isActive ? "text-blue-700" : "text-muted-foreground",
                 )}
               >
                 <Icon className="h-5 w-5" />
