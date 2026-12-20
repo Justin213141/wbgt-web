@@ -124,17 +124,43 @@ export function getSolarRadiationTextColor(sr: number): string {
   return "text-red-900"
 }
 
-/** Says whether a solar value was measured or modelled. */
+/** Says whether a solar value was measured or forecast (Past table and per-value captions). */
 export function getSolarSourceLabel(source?: string, site?: string): string {
   switch (source) {
-    case "satellite_seamless":
-      return "Satellite"
     case "nsw_air_quality":
       return site ? `Sensor: ${site}` : "Ground sensor"
-    case undefined:
-      return "Forecast"
+    case "satellite_seamless":
+    case "satellite_best_match":
+      return "Satellite"
     default:
-      return "Modelled"
+      // openmeteo_forecast, openmeteo_archive, or forecast values substituted in
+      return "Forecast"
+  }
+}
+
+/** Weather part of the Now card's SOURCE line: "BOM <station>", "Open-Meteo" or "Forecast" */
+export function getWeatherSourceShortLabel(source?: string, stationName?: string): string {
+  switch (source) {
+    case "bom":
+      return stationName ? `BOM ${stationName}` : "BOM"
+    case "openmeteo_forecast":
+    case "openmeteo_archive":
+      return "Open-Meteo"
+    default:
+      return "Forecast"
+  }
+}
+
+/** Solar part of the Now card's SOURCE line: "AQ <site>", "Satellite" or "Forecast" */
+export function getSolarSourceShortLabel(source?: string, site?: string): string {
+  switch (source) {
+    case "nsw_air_quality":
+      return site ? `AQ ${site}` : "AQ sensor"
+    case "satellite_seamless":
+    case "satellite_best_match":
+      return "Satellite"
+    default:
+      return "Forecast"
   }
 }
 
