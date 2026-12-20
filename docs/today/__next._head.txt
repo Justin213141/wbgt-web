@@ -1,7 +1,6 @@
 1:"$Sreact.fragment"
-2:I[23331,["/wbgt-web/_next/static/chunks/8648638369e7f460.js","/wbgt-web/_next/static/chunks/b37b0b226c00d065.js"],"ViewportBoundary"]
-4:I[23331,["/wbgt-web/_next/static/chunks/8648638369e7f460.js","/wbgt-web/_next/static/chunks/b37b0b226c00d065.js"],"MetadataBoundary"]
-5:"$Sreact.suspense"
-0:{"buildId":"yGvxtKygUbLQTva_pE3yD","rsc":["$","$1","h",{"children":[null,["$","$L2",null,{"children":"$@3"}],["$","div",null,{"hidden":true,"children":["$","$L4",null,{"children":["$","$5",null,{"name":"Next.Metadata","children":"$@6"}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"loading":null,"isPartial":false}
-3:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]
-6:[["$","title","0",{"children":"WBGT Weather Dashboard"}],["$","meta","1",{"name":"description","content":"Real-time heat stress monitoring and running recommendations"}],["$","meta","2",{"name":"generator","content":"v0.app"}]]
+2:I[97367,["/wbgt-web/_next/static/chunks/ff1a16fafef87110.js","/wbgt-web/_next/static/chunks/a2dfb6fc5208ab9b.js"],"ViewportBoundary"]
+3:I[97367,["/wbgt-web/_next/static/chunks/ff1a16fafef87110.js","/wbgt-web/_next/static/chunks/a2dfb6fc5208ab9b.js"],"MetadataBoundary"]
+4:"$Sreact.suspense"
+5:I[27201,["/wbgt-web/_next/static/chunks/ff1a16fafef87110.js","/wbgt-web/_next/static/chunks/a2dfb6fc5208ab9b.js"],"IconMark"]
+0:{"buildId":"GPnnTgN4iwb1bnHmokxqQ","rsc":["$","$1","h",{"children":[null,["$","$L2",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#ffffff"}]]}],["$","div",null,{"hidden":true,"children":["$","$L3",null,{"children":["$","$4",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Today · WBGT Dashboard"}],["$","meta","1",{"name":"description","content":"Heat stress (WBGT) monitoring and forecasts for running in NSW"}],["$","link","2",{"rel":"icon","href":"/wbgt-web/icon.svg?icon.98420c66.svg","sizes":"any","type":"image/svg+xml"}],["$","$L5","3",{}]]}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"loading":null,"isPartial":false}
