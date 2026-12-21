@@ -20,11 +20,11 @@ GITHUB_PAGES=true bun run build && git add docs/ && git commit -m "build: update
 
 - Always set `GITHUB_PAGES=true` when building into `docs/`. Without it, assets load from `/_next/` instead of `/wbgt-web/_next/` and the site breaks.
 - Leave `docs/` out of feature branches and rebuild after merging, because the hashed chunk names change with every build.
-- The build replaces `docs/`, so hand edits there are lost. Put static files in `public/`.
-- `bun run dev` writes to `docs/dev/`, which is not ignored by git. Don't commit it; a build removes it.
+- The build clears `docs/` before writing (it keeps `cache`, `dev` and `lock`), so hand edits there are lost. Put static files in `public/`, which does not exist at the moment and has to be created.
+- `bun run dev` writes to `docs/dev/` because `distDir` is `docs`. It is gitignored, so it is not committed, and `next build` leaves it in place.
 
 ## Pitfalls
 
-- WBGT code expects wind in m/s. Open-Meteo returns km/h unless the request sets `wind_speed_unit=ms`; the BOM worker already returns m/s. `lib/model-fetcher.ts` omits the parameter and converts ECMWF and ICON itself, so changing one without the other double-converts.
-- The WBGT zones in use are in `lib/weather-utils.ts` (boundaries 20/23/26/29 °C); `getWbgtTextColor` in the same file and the scoring in the time-finder components carry their own cut-offs, so check them when changing zones. `lib/wbgt-utils.ts` and `categorizeHeatStress` in `lib/kong-wbgt.ts` use other thresholds and nothing calls them.
-- The Cloudflare Worker behind BOM forecasts, BOM observations and NSW sensor solar is a separate repo (`~/projects/bom-forecast/bom-forecast`). BOM's upstream API sometimes rejects it, so keep the retry and fallback paths.
+- WBGT code expects wind in m/s, and the UI converts to km/h at display time with `msToKmh`. Open-Meteo returns km/h unless the request sets `wind_speed_unit=ms`; the BOM worker already returns m/s. `lib/model-fetcher.ts` omits the parameter and divides ECMWF and ICON by 3.6 in `normalizeModelData`, so adding the parameter there without removing the division double-converts. `lib/observation-fetcher.ts` does the opposite: it sets the parameter and does not convert.
+- The WBGT zones (boundaries 20/23/26/29 °C) are defined once, in `WBGT_ZONES` in `lib/weather-utils.ts`; labels, colours, table dots, chart bands and `getWbgtTextColor` all read from it. `scoreHour` in `components/time-range-finder.tsx` repeats the four cut-offs as literals to rank the best and avoid windows, so change it together with the zones (`components/optimal-time-finder.tsx` has the same literals but is not imported anywhere). `categorizeHeatStress` in `lib/kong-wbgt.ts` uses other thresholds (18/23/28/31) and nothing calls it.
+- The Cloudflare Worker behind BOM forecasts, BOM observations and NSW sensor solar is a separate repo (`~/projects/bom-forecast/bom-forecast`). BOM's upstream API sometimes rejects it (403 upstream, surfaced as 500), so keep the retry and fallback paths (`fetchModelsWithBomFallback` in `lib/model-fetcher.ts` for forecasts, `fetchObservationsWithFallback` in `lib/observation-fetcher.ts` for observations).
