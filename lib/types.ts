@@ -24,15 +24,6 @@ export interface WeatherForecast extends WeatherObservation {
   // Forecast has the same structure as observations
 }
 
-export type WBGTZone = "safe" | "caution" | "warning" | "danger"
-
-export interface WBGTZoneInfo {
-  zone: WBGTZone
-  color: string
-  label: string
-  description: string
-}
-
 // Weather model identifiers
 export type WeatherModelId = 'ecmwf_ifs' | 'icon_seamless' | 'bom_access'
 

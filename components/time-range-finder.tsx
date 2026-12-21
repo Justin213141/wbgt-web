@@ -3,196 +3,189 @@
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card"
 import type { WeatherForecast } from "@/lib/types"
 import { CheckCircle, XCircle } from "lucide-react"
-import { parseApiDate } from "@/lib/utils"
-import { getWBGTZone, getWBGTZoneColor } from "@/lib/weather-utils"
+import { formatDayLabel, formatTimeRange, parseApiDate } from "@/lib/utils"
+import { getWBGTZone, getWBGTZoneColor, msToKmh } from "@/lib/weather-utils"
 
 interface TimeRangeFinderProps {
   data: WeatherForecast[]
 }
 
-interface TimeRange {
-  startHour: number
-  endHour: number
-  startTime: string
-  endTime: string
-  wbgtMin: number
-  wbgtMax: number
-  tempMin: number
-  tempMax: number
-  srMin: number
-  srMax: number
-  rainMin: number
-  rainMax: number
-  windMin: number
-  windMax: number
+interface ScoredHour {
+  hour: WeatherForecast
+  index: number
   score: number
 }
 
-export function TimeRangeFinder({ data }: TimeRangeFinderProps) {
-  // Filter out nighttime hours (10PM-6AM) and score remaining hours
-  const scoredHours = data.map((hour, index) => {
-    const date = parseApiDate(hour.localTimestamp)
-    const hourNum = date.getHours()
+interface TimeWindow {
+  start: Date
+  end: Date
+  wbgt: number[]
+  temp: number[]
+  solar: number[]
+  rain: number[]
+  wind: number[]
+  wbgtMax: number
+  score: number
+}
 
-    // Exclude nighttime hours
-    if (hourNum >= 22 || hourNum < 6) {
-      return { ...hour, score: -1, index, hourNum, excluded: true }
-    }
+const MAX_WINDOWS = 2
+/** WBGT zone level from which an hour is listed under "Times to Avoid" (High Risk, 23 °C) */
+const AVOID_LEVEL = 2
 
-    let score = 100
+const isNum = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v)
 
-    // Primary scoring based on WBGT performance zones
-    if (hour.wbgt < 20) score += 30
-    else if (hour.wbgt < 23) score += 15
-    else if (hour.wbgt < 26) score -= 10
-    else if (hour.wbgt < 29) score -= 25
-    else score -= 40
+function scoreHour(hour: WeatherForecast): number {
+  let score = 100
 
-    // Temperature bonus
-    if (hour.temperature < 15) score += 5
-    else if (hour.temperature > 25) score -= 5
+  // Primary scoring based on WBGT performance zones
+  if (hour.wbgt < 20) score += 30
+  else if (hour.wbgt < 23) score += 15
+  else if (hour.wbgt < 26) score -= 10
+  else if (hour.wbgt < 29) score -= 25
+  else score -= 40
 
-    // UV penalty
-    if (hour.uv_index > 8) score -= 10
-    else if (hour.uv_index > 6) score -= 5
-    else if (hour.uv_index > 3) score -= 2
+  if (hour.temperature < 15) score += 5
+  else if (hour.temperature > 25) score -= 5
 
-    // Rain penalty
-    if (hour.rain_chance > 50) score -= 15
-    else if (hour.rain_chance > 30) score -= 5
+  const uv = hour.uv_index ?? 0
+  if (uv > 8) score -= 10
+  else if (uv > 6) score -= 5
+  else if (uv > 3) score -= 2
 
-    return { ...hour, score: Math.max(0, score), index, hourNum, excluded: false }
-  })
+  if (hour.rain_chance > 50) score -= 15
+  else if (hour.rain_chance > 30) score -= 5
 
-  // Group consecutive hours into 2-hour ranges
-  const createRanges = (hours: typeof scoredHours, isBest: boolean): TimeRange[] => {
-    const validHours = hours.filter(h => !h.excluded)
-    if (validHours.length === 0) return []
+  return Math.max(0, score)
+}
 
-    // Sort by score
-    const sorted = [...validHours].sort((a, b) =>
-      isBest ? b.score - a.score : a.score - b.score
-    )
+/**
+ * Builds up to two windows of up to two consecutive hours from the candidates, best-first
+ * by `order`, skipping hours in `blocked`. Returns them chronologically, with the hours used.
+ */
+function buildWindows(
+  candidates: ScoredHour[],
+  order: "best" | "worst",
+  blocked: Set<number> = new Set()
+): { windows: TimeWindow[]; used: Set<number> } {
+  const available = candidates.filter(c => !blocked.has(c.index))
+  const byIndex = new Map(available.map(c => [c.index, c]))
+  const sorted = [...available].sort((a, b) => (order === "best" ? b.score - a.score : a.score - b.score))
 
-    const ranges: TimeRange[] = []
-    const usedIndices = new Set<number>()
+  const used = new Set<number>()
+  const windows: TimeWindow[] = []
 
-    // Take top/bottom hours and group into 2-hour ranges
-    for (const hour of sorted) {
-      if (usedIndices.has(hour.index)) continue
-      if (ranges.length >= 2) break
+  for (const candidate of sorted) {
+    if (windows.length >= MAX_WINDOWS) break
+    if (used.has(candidate.index)) continue
 
-      // Find adjacent hours to form 2-hour range
-      const adjacentHours = [hour]
+    const members = [candidate]
+    const next = byIndex.get(candidate.index + 1)
+    const prev = byIndex.get(candidate.index - 1)
+    if (next && !used.has(next.index)) members.push(next)
+    else if (prev && !used.has(prev.index)) members.unshift(prev)
+    members.forEach(m => used.add(m.index))
 
-      // Look for next hour
-      const nextHour = validHours.find(h =>
-        h.index === hour.index + 1 && !usedIndices.has(h.index)
-      )
-      if (nextHour) {
-        adjacentHours.push(nextHour)
-      }
+    const hours = members.map(m => m.hour)
+    const start = parseApiDate(hours[0].localTimestamp)
+    const end = parseApiDate(hours[hours.length - 1].localTimestamp)
+    end.setHours(end.getHours() + 1) // End is exclusive
 
-      if (adjacentHours.length < 2) {
-        // Try looking for previous hour
-        const prevHour = validHours.find(h =>
-          h.index === hour.index - 1 && !usedIndices.has(h.index)
-        )
-        if (prevHour) {
-          adjacentHours.unshift(prevHour)
-        }
-      }
-
-      if (adjacentHours.length >= 1) {
-        // Mark indices as used
-        adjacentHours.forEach(h => usedIndices.add(h.index))
-
-        // Sort by time
-        adjacentHours.sort((a, b) => a.index - b.index)
-
-        const startDate = parseApiDate(adjacentHours[0].localTimestamp)
-        const endDate = parseApiDate(adjacentHours[adjacentHours.length - 1].localTimestamp)
-        endDate.setHours(endDate.getHours() + 1) // End is exclusive
-
-        ranges.push({
-          startHour: startDate.getHours(),
-          endHour: endDate.getHours(),
-          startTime: formatTimeRange(startDate.getHours()),
-          endTime: formatTimeRange(endDate.getHours()),
-          wbgtMin: Math.min(...adjacentHours.map(h => h.wbgt)),
-          wbgtMax: Math.max(...adjacentHours.map(h => h.wbgt)),
-          tempMin: Math.min(...adjacentHours.map(h => h.temperature)),
-          tempMax: Math.max(...adjacentHours.map(h => h.temperature)),
-          srMin: Math.min(...adjacentHours.map(h => h.solar_radiation)),
-          srMax: Math.max(...adjacentHours.map(h => h.solar_radiation)),
-          rainMin: Math.min(...adjacentHours.map(h => h.rain_chance)),
-          rainMax: Math.max(...adjacentHours.map(h => h.rain_chance)),
-          windMin: Math.min(...adjacentHours.map(h => h.wind_speed_ms * 3.6)),
-          windMax: Math.max(...adjacentHours.map(h => h.wind_speed_ms * 3.6)),
-          score: adjacentHours.reduce((sum, h) => sum + h.score, 0) / adjacentHours.length,
-        })
-      }
-    }
-
-    return ranges
+    const wbgt = hours.map(h => h.wbgt).filter(isNum)
+    windows.push({
+      start,
+      end,
+      wbgt,
+      temp: hours.map(h => h.temperature).filter(isNum),
+      solar: hours.map(h => h.solar_radiation).filter(isNum),
+      rain: hours.map(h => h.rain_chance).filter(isNum),
+      wind: hours.map(h => msToKmh(h.wind_speed_ms)).filter(isNum),
+      wbgtMax: wbgt.length > 0 ? Math.max(...wbgt) : NaN,
+      score: members.reduce((sum, m) => sum + m.score, 0) / members.length,
+    })
   }
 
-  const formatTimeRange = (hour: number) => {
-    const h = hour % 12 || 12
-    const ampm = hour < 12 ? 'AM' : 'PM'
-    return `${h}${ampm}`
-  }
+  windows.sort((a, b) => a.start.getTime() - b.start.getTime())
+  return { windows, used }
+}
 
-  const bestRanges = createRanges(scoredHours, true)
-  const worstRanges = createRanges(scoredHours, false)
+/** "24" for a flat range, "22-24" otherwise; "–" when there is no data */
+function formatRange(values: number[], suffix: string): string {
+  if (values.length === 0) return "–"
+  const lo = Math.round(Math.min(...values))
+  const hi = Math.round(Math.max(...values))
+  return lo === hi ? `${lo}${suffix}` : `${lo}-${hi}${suffix}`
+}
 
-  const RangeCard = ({ range, isBest }: { range: TimeRange; isBest: boolean }) => {
-    const zone = getWBGTZone(range.wbgtMax)
-    const colors = isBest
-      ? { bg: "bg-green-50", border: "border-green-200", text: "text-green-700" }
-      : { bg: "bg-red-50", border: "border-red-200", text: "text-red-700" }
+function RangeCard({ window, isBest }: { window: TimeWindow; isBest: boolean }) {
+  const zone = getWBGTZone(window.wbgtMax)
+  const zoneColors = getWBGTZoneColor(zone)
+  const colors = isBest
+    ? { bg: "bg-green-50", border: "border-green-200", text: "text-green-800" }
+    : { bg: "bg-red-50", border: "border-red-200", text: "text-red-800" }
 
-    return (
-      <div className={`rounded-lg border ${colors.border} ${colors.bg} p-3`}>
-        <div className={`font-semibold ${colors.text} mb-2`}>
-          {range.startTime}-{range.endTime}
+  return (
+    <div className={`rounded-lg border ${colors.border} ${colors.bg} p-3`}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <div className={`font-semibold ${colors.text}`}>
+          {formatDayLabel(window.start)} {formatTimeRange(window.start, window.end)}
         </div>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-          <div className="text-gray-600">
-            WBGT <span className="font-medium text-gray-800">{range.wbgtMin.toFixed(0)}-{range.wbgtMax.toFixed(0)}°</span>
-          </div>
-          <div className="text-gray-600">
-            Temp <span className="font-medium text-gray-800">{range.tempMin.toFixed(0)}-{range.tempMax.toFixed(0)}°</span>
-          </div>
-          <div className="text-gray-600">
-            SR <span className="font-medium text-gray-800">{range.srMin.toFixed(0)}-{range.srMax.toFixed(0)}</span>
-          </div>
-          <div className="text-gray-600">
-            Rain <span className="font-medium text-gray-800">{range.rainMin.toFixed(0)}-{range.rainMax.toFixed(0)}%</span>
-          </div>
-          <div className="col-span-2 text-gray-600">
-            Wind <span className="font-medium text-gray-800">{range.windMin.toFixed(0)}-{range.windMax.toFixed(0)} km/h</span>
-          </div>
+        {isNum(window.wbgtMax) && (
+          <span
+            className="rounded-full px-2 py-0.5 text-xs font-medium"
+            style={{ backgroundColor: zoneColors.bg, color: zoneColors.text }}
+          >
+            {zone.label}
+          </span>
+        )}
+      </div>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+        <div className="text-gray-600">
+          WBGT <span className="font-medium text-gray-900">{formatRange(window.wbgt, "°")}</span>
+        </div>
+        <div className="text-gray-600">
+          Temp <span className="font-medium text-gray-900">{formatRange(window.temp, "°")}</span>
+        </div>
+        <div className="text-gray-600">
+          Solar <span className="font-medium text-gray-900">{formatRange(window.solar, " W/m²")}</span>
+        </div>
+        <div className="text-gray-600">
+          Rain <span className="font-medium text-gray-900">{formatRange(window.rain, "%")}</span>
+        </div>
+        <div className="col-span-2 text-gray-600">
+          Wind <span className="font-medium text-gray-900">{formatRange(window.wind, " km/h")}</span>
         </div>
       </div>
-    )
-  }
+    </div>
+  )
+}
+
+export function TimeRangeFinder({ data }: TimeRangeFinderProps) {
+  const hours: ScoredHour[] = data.map((hour, index) => ({ hour, index, score: scoreHour(hour) }))
+
+  // Best times: daytime hours only (6 AM to 10 PM)
+  const daytime = hours.filter(({ hour }) => {
+    const h = parseApiDate(hour.localTimestamp).getHours()
+    return h >= 6 && h < 22 && isNum(hour.wbgt)
+  })
+  const best = buildWindows(daytime, "best")
+
+  // Times to avoid: only hours at High Risk or worse, and never an hour already recommended
+  const highRisk = hours.filter(({ hour }) => isNum(hour.wbgt) && getWBGTZone(hour.wbgt).level >= AVOID_LEVEL)
+  const avoid = buildWindows(highRisk, "worst", best.used)
 
   return (
     <div className="grid gap-4 md:grid-cols-2">
       {/* Best Times */}
       <Card className="border-green-200">
         <CardHeader className="pb-2">
-          <CardTitle className="flex items-center gap-2 text-base text-green-700">
+          <CardTitle className="flex items-center gap-2 text-base text-green-800">
             <CheckCircle className="h-4 w-4" />
             Best Times
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
-          {bestRanges.length > 0 ? (
-            bestRanges.map((range, idx) => (
-              <RangeCard key={idx} range={range} isBest={true} />
-            ))
+          {best.windows.length > 0 ? (
+            best.windows.map(w => <RangeCard key={w.start.getTime()} window={w} isBest />)
           ) : (
             <p className="text-sm text-muted-foreground">No suitable times found</p>
           )}
@@ -202,18 +195,16 @@ export function TimeRangeFinder({ data }: TimeRangeFinderProps) {
       {/* Times to Avoid */}
       <Card className="border-red-200">
         <CardHeader className="pb-2">
-          <CardTitle className="flex items-center gap-2 text-base text-red-700">
+          <CardTitle className="flex items-center gap-2 text-base text-red-800">
             <XCircle className="h-4 w-4" />
             Times to Avoid
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
-          {worstRanges.length > 0 ? (
-            worstRanges.map((range, idx) => (
-              <RangeCard key={idx} range={range} isBest={false} />
-            ))
+          {avoid.windows.length > 0 ? (
+            avoid.windows.map(w => <RangeCard key={w.start.getTime()} window={w} isBest={false} />)
           ) : (
-            <p className="text-sm text-muted-foreground">All times are suitable</p>
+            <p className="text-sm text-muted-foreground">No high-risk hours in the next 48 hours</p>
           )}
         </CardContent>
       </Card>

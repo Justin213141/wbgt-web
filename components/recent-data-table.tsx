@@ -1,32 +1,50 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table"
 import type { WeatherObservation } from "@/lib/types"
-import { ArrowUp, ArrowDown, Minus } from "lucide-react"
+import { ArrowUp, ArrowDown, ArrowUpDown, Minus } from "lucide-react"
 import {
-  getWBGTZone,
   getWbgtTextColor,
+  getWbgtZoneDotColor,
   getTemperatureTextColor,
   getSolarRadiationTextColor,
   getSolarSourceLabel,
   getWindSpeedTextColor,
   getDewPointTextColor,
-  getUvIndexTextColor,
-  getAqiTextColor
+  msToKmh,
 } from "@/lib/weather-utils"
-import { parseApiDate } from "@/lib/utils"
+import { cn, formatTime, formatDayLabel, parseApiDate } from "@/lib/utils"
 
 interface RecentDataTableProps {
   data: WeatherObservation[]
 }
 
+type SortKey = "time" | "wbgt" | "temperature" | "humidity" | "dew_point" | "wind_speed_ms" | "solar_radiation"
+type TrendKey = "wbgt" | "temperature" | "wind_speed_ms"
+
+const COLUMNS: { key: SortKey; label: string }[] = [
+  { key: "time", label: "Time" },
+  { key: "wbgt", label: "WBGT" },
+  { key: "temperature", label: "Temp" },
+  { key: "humidity", label: "Humidity" },
+  { key: "dew_point", label: "Dew Pt" },
+  { key: "wind_speed_ms", label: "Wind" },
+  { key: "solar_radiation", label: "Solar Rad" },
+]
+
+const rowDate = (o: WeatherObservation) => parseApiDate(o.timestamp || o.localTimestamp)
+const rowTime = (o: WeatherObservation) => rowDate(o).getTime()
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)
+const dayKey = (o: WeatherObservation) => rowDate(o).toDateString()
+const solarCaption = (o: WeatherObservation) => getSolarSourceLabel(o.solar_source, o.solar_site)
+
 export function RecentDataTable({ data }: RecentDataTableProps) {
-  const [sortColumn, setSortColumn] = useState<keyof WeatherObservation | null>(null)
+  const [sortColumn, setSortColumn] = useState<SortKey | null>(null)
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc")
 
-  const handleSort = (column: keyof WeatherObservation) => {
+  const handleSort = (column: SortKey) => {
     if (sortColumn === column) {
       setSortDirection(sortDirection === "asc" ? "desc" : "asc")
     } else {
@@ -35,152 +53,172 @@ export function RecentDataTable({ data }: RecentDataTableProps) {
     }
   }
 
-  const sortedData = [...data].sort((a, b) => {
-    if (!sortColumn) return 0
-    const aVal = a[sortColumn]
-    const bVal = b[sortColumn]
-    if (typeof aVal === "number" && typeof bVal === "number") {
-      return sortDirection === "asc" ? aVal - bVal : bVal - aVal
-    }
-    return 0
-  })
+  const sortedData = useMemo(() => {
+    const rows = [...data]
+    if (!sortColumn) return rows
+    const dir = sortDirection === "asc" ? 1 : -1
+    return rows.sort((a, b) => {
+      if (sortColumn === "time") return (rowTime(a) - rowTime(b)) * dir
+      const aVal = a[sortColumn]
+      const bVal = b[sortColumn]
+      // Missing values always sort last
+      if (!isNum(aVal) && !isNum(bVal)) return 0
+      if (!isNum(aVal)) return 1
+      if (!isNum(bVal)) return -1
+      return (aVal - bVal) * dir
+    })
+  }, [data, sortColumn, sortDirection])
 
-  // Compare current row to the OLDER row (higher index) to show trend over time
-  // Data is sorted newest-first, so older data is at higher indices
-  const getTrend = (index: number, key: keyof WeatherObservation) => {
-    // Last row has no older data to compare against
-    if (index === data.length - 1) return null
-    const current = data[index][key] as number
-    const older = data[index + 1][key] as number
-    // If current (newer) > older, value increased over time
+  // The chronologically previous observation of each row, whatever the display order
+  const previousRow = useMemo(() => {
+    const chrono = [...data].sort((a, b) => rowTime(a) - rowTime(b))
+    const map = new Map<WeatherObservation, WeatherObservation>()
+    chrono.forEach((row, i) => {
+      if (i > 0) map.set(row, chrono[i - 1])
+    })
+    return map
+  }, [data])
+
+  const getTrend = (row: WeatherObservation, key: TrendKey) => {
+    const prev = previousRow.get(row)
+    if (!prev) return null
+    const current = row[key]
+    const older = prev[key]
+    if (!isNum(current) || !isNum(older)) return null
     if (current > older) return "up"
     if (current < older) return "down"
     return "same"
   }
 
-  const formatTime = (timestamp: string) => {
-    if (!timestamp) return 'Invalid Date'
-
-    try {
-      const date = parseApiDate(timestamp)
-
-      if (isNaN(date.getTime())) {
-        console.error('Invalid date created from timestamp:', timestamp)
-        return 'Invalid Date'
-      }
-
-      return date.toLocaleTimeString("en-US", {
-        hour: "numeric",
-        minute: "2-digit",
-        hour12: true
-      })
-    } catch (error) {
-      console.error('Date formatting error:', error, 'Timestamp:', timestamp)
-      return 'Invalid Date'
+  const renderTrend = (row: WeatherObservation, key: TrendKey, upClass: string, downClass: string) => {
+    const trend = getTrend(row, key)
+    if (!trend) return null
+    if (trend === "up") {
+      return (
+        <>
+          <ArrowUp className={cn("h-3 w-3", upClass)} aria-hidden="true" />
+          <span className="sr-only">rising</span>
+        </>
+      )
     }
+    if (trend === "down") {
+      return (
+        <>
+          <ArrowDown className={cn("h-3 w-3", downClass)} aria-hidden="true" />
+          <span className="sr-only">falling</span>
+        </>
+      )
+    }
+    return (
+      <>
+        <Minus className="h-3 w-3 text-gray-600" aria-hidden="true" />
+        <span className="sr-only">steady</span>
+      </>
+    )
+  }
+
+  const multiDay = useMemo(() => new Set(data.map(dayKey)).size > 1, [data])
+
+  const formatRowTime = (row: WeatherObservation, index: number) => {
+    const date = rowDate(row)
+    if (isNaN(date.getTime())) return "–"
+    const time = formatTime(date)
+    if (!multiDay) return time
+    // In time order show the day once per day; in any other order every row needs it
+    const showDay =
+      sortColumn !== null && sortColumn !== "time" ? true : index === 0 || dayKey(sortedData[index - 1]) !== dayKey(row)
+    return showDay ? `${formatDayLabel(date)} ${time}` : time
   }
 
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-lg">Detailed Observations</CardTitle>
-        <p className="text-sm text-muted-foreground">Click column headers to sort</p>
       </CardHeader>
       <CardContent>
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="cursor-pointer" onClick={() => handleSort("localTimestamp")}>
-                  Time
-                </TableHead>
-                <TableHead className="cursor-pointer" onClick={() => handleSort("wbgt")}>
-                  WBGT
-                </TableHead>
-                <TableHead className="cursor-pointer" onClick={() => handleSort("temperature")}>
-                  Temp
-                </TableHead>
-                <TableHead className="cursor-pointer" onClick={() => handleSort("humidity")}>
-                  Humidity
-                </TableHead>
-                <TableHead className="cursor-pointer" onClick={() => handleSort("dew_point")}>
-                  Dew Pt
-                </TableHead>
-                <TableHead className="cursor-pointer" onClick={() => handleSort("wind_speed_ms")}>
-                  Wind
-                </TableHead>
-                <TableHead className="cursor-pointer" onClick={() => handleSort("solar_radiation")}>
-                  Solar Rad
-                </TableHead>
+                {COLUMNS.map((col) => {
+                  const active = sortColumn === col.key
+                  const SortIcon = !active ? ArrowUpDown : sortDirection === "asc" ? ArrowUp : ArrowDown
+                  return (
+                    <TableHead
+                      key={col.key}
+                      aria-sort={active ? (sortDirection === "asc" ? "ascending" : "descending") : "none"}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort(col.key)}
+                        className="inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      >
+                        {col.label}
+                        <SortIcon className={cn("h-3 w-3", !active && "text-muted-foreground")} aria-hidden="true" />
+                      </button>
+                    </TableHead>
+                  )
+                })}
               </TableRow>
             </TableHeader>
             <TableBody>
               {sortedData.map((row, index) => {
-                const wbgtValue = row.wbgt ?? 0
-                const wbgtZone = getWBGTZone(wbgtValue)
-                const originalIndex = data.indexOf(row)
+                const caption = solarCaption(row)
+                const showCaption = !!caption && (index === 0 || solarCaption(sortedData[index - 1]) !== caption)
 
                 return (
-                  <TableRow key={index}>
-                    <TableCell className="font-medium">{formatTime(row.timestamp || row.localTimestamp)}</TableCell>
+                  <TableRow key={row.timestamp || row.localTimestamp || index}>
+                    <TableCell className="font-medium">{formatRowTime(row, index)}</TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
-                        <span
-                          className="inline-block h-3 w-3 rounded-full"
-                          style={{
-                            backgroundColor:
-                              wbgtZone.level === 0
-                                ? "#22c55e" // Optimal - green
-                                : wbgtZone.level === 1
-                                  ? "#eab308" // Minor Impact - yellow
-                                  : wbgtZone.level === 2
-                                    ? "#f97316" // Significant Impact - orange
-                                    : wbgtZone.level === 3
-                                      ? "#ef4444" // Major Impact - red
-                                      : "#991b1b", // Extreme - dark red
-                          }}
-                        />
-                        <span className={`font-semibold ${getWbgtTextColor(wbgtValue)}`}>{wbgtValue.toFixed(1)}°C</span>
-                        {getTrend(originalIndex, "wbgt") === "up" && <ArrowUp className="h-3 w-3 text-red-500" />}
-                        {getTrend(originalIndex, "wbgt") === "down" && <ArrowDown className="h-3 w-3 text-green-500" />}
-                        {getTrend(originalIndex, "wbgt") === "same" && <Minus className="h-3 w-3 text-gray-400" />}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <span className={getTemperatureTextColor(row.temperature ?? 0)}>
-                          {(row.temperature ?? 0).toFixed(1)}°C
-                        </span>
-                        {getTrend(originalIndex, "temperature") === "up" && (
-                          <ArrowUp className="h-3 w-3 text-red-500" />
-                        )}
-                        {getTrend(originalIndex, "temperature") === "down" && (
-                          <ArrowDown className="h-3 w-3 text-blue-500" />
+                        {isNum(row.wbgt) ? (
+                          <>
+                            <span
+                              className="inline-block h-3 w-3 rounded-full"
+                              style={{ backgroundColor: getWbgtZoneDotColor(row.wbgt) }}
+                              aria-hidden="true"
+                            />
+                            <span className={`font-semibold ${getWbgtTextColor(row.wbgt)}`}>{row.wbgt.toFixed(1)}°C</span>
+                            {renderTrend(row, "wbgt", "text-red-700", "text-green-700")}
+                          </>
+                        ) : (
+                          "–"
                         )}
                       </div>
                     </TableCell>
-                    <TableCell>{row.humidity ?? 0}%</TableCell>
                     <TableCell>
-                      <span className={getDewPointTextColor(row.dew_point ?? 0)}>
-                        {(row.dew_point ?? 0).toFixed(1)}°C
-                      </span>
+                      {isNum(row.temperature) ? (
+                        <div className="flex items-center gap-1">
+                          <span className={getTemperatureTextColor(row.temperature)}>{row.temperature.toFixed(1)}°C</span>
+                          {renderTrend(row, "temperature", "text-red-700", "text-blue-700")}
+                        </div>
+                      ) : (
+                        "–"
+                      )}
+                    </TableCell>
+                    <TableCell>{isNum(row.humidity) ? `${row.humidity}%` : "–"}</TableCell>
+                    <TableCell>
+                      {isNum(row.dew_point) ? (
+                        <span className={getDewPointTextColor(row.dew_point)}>{row.dew_point.toFixed(1)}°C</span>
+                      ) : (
+                        "–"
+                      )}
                     </TableCell>
                     <TableCell>
-                      <div className="flex items-center gap-1">
-                        <span className={getWindSpeedTextColor((row.wind_speed_ms ?? 0) * 3.6)}>
-                          {(row.wind_speed_ms ?? 0).toFixed(1)} m/s
-                        </span>
-                        {getTrend(originalIndex, "wind_speed_ms") === "up" && (
-                          <ArrowUp className="h-3 w-3 text-gray-500" />
-                        )}
-                        {getTrend(originalIndex, "wind_speed_ms") === "down" && (
-                          <ArrowDown className="h-3 w-3 text-gray-500" />
-                        )}
-                      </div>
+                      {isNum(row.wind_speed_ms) ? (
+                        <div className="flex items-center gap-1">
+                          <span className={getWindSpeedTextColor(msToKmh(row.wind_speed_ms))}>
+                            {msToKmh(row.wind_speed_ms).toFixed(1)} km/h
+                          </span>
+                          {renderTrend(row, "wind_speed_ms", "text-gray-600", "text-gray-600")}
+                        </div>
+                      ) : (
+                        "–"
+                      )}
                     </TableCell>
-                    <TableCell className={getSolarRadiationTextColor(row.solar_radiation ?? 0)}>
-                      {(row.solar_radiation ?? 0).toFixed(0)} W/m²
-                      <div className="text-xs text-muted-foreground">{getSolarSourceLabel(row.solar_source, row.solar_site)}</div>
+                    <TableCell className={isNum(row.solar_radiation) ? getSolarRadiationTextColor(row.solar_radiation) : undefined}>
+                      {isNum(row.solar_radiation) ? `${row.solar_radiation.toFixed(0)} W/m²` : "–"}
+                      {showCaption && <div className="text-xs text-muted-foreground">{caption}</div>}
                     </TableCell>
                   </TableRow>
                 )
