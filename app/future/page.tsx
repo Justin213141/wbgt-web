@@ -5,6 +5,7 @@ import { TimeRangeFinder } from "@/components/time-range-finder"
 import { HourlyForecastTable } from "@/components/hourly-forecast-table"
 import { ForecastChart } from "@/components/forecast-chart"
 import { ModelToggles } from "@/components/model-toggles"
+import { AssumptionsNotice } from "@/components/assumptions-notice"
 import { ModelFallbackNotice } from "@/components/model-fallback-notice"
 import { useActiveLocation } from "@/hooks/use-active-location"
 import { useForecastSeries } from "@/hooks/use-forecast-series"
@@ -30,6 +31,8 @@ export default function FuturePage() {
 
   return (
     <PageContainer title="Future" description="48-hour forecast">
+      <AssumptionsNotice />
+
       {hasError && (
         <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-destructive">
           Failed to load forecast data. Please try again later.

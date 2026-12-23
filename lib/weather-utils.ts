@@ -21,14 +21,15 @@ export interface WBGTZoneDefinition extends WBGTZone {
 
 /**
  * The single source of truth for performance-based WBGT zones (°C): labels, colours,
- * table dots and chart bands all read from this list.
+ * table dots and chart bands all read from this list. The boundaries come from the owner's
+ * own running experience, not from a published standard.
  */
 export const WBGT_ZONES: WBGTZoneDefinition[] = [
   {
     level: 0,
     min: -Infinity,
     max: 20,
-    label: "Low Risk",
+    label: "Cool",
     description: "Optimal performance conditions",
     color: "#22c55e",
     bg: "#dcfce7",
@@ -39,7 +40,7 @@ export const WBGT_ZONES: WBGTZoneDefinition[] = [
     level: 1,
     min: 20,
     max: 23,
-    label: "Medium Risk",
+    label: "Warm",
     description: "Minor performance impact",
     color: "#eab308",
     bg: "#fef9c3",
@@ -50,7 +51,7 @@ export const WBGT_ZONES: WBGTZoneDefinition[] = [
     level: 2,
     min: 23,
     max: 26,
-    label: "High Risk",
+    label: "Low Risk",
     description: "Significant performance detriment",
     color: "#f97316",
     bg: "#fed7aa",
@@ -61,7 +62,7 @@ export const WBGT_ZONES: WBGTZoneDefinition[] = [
     level: 3,
     min: 26,
     max: 29,
-    label: "Extreme Risk",
+    label: "Medium Risk",
     description: "Major performance detriment",
     color: "#ef4444",
     bg: "#fecaca",
@@ -72,8 +73,8 @@ export const WBGT_ZONES: WBGTZoneDefinition[] = [
     level: 4,
     min: 29,
     max: Infinity,
-    label: "Dangerous",
-    description: "Dangerous performance conditions",
+    label: "High Risk",
+    description: "Severe performance detriment",
     color: "#7e22ce",
     bg: "#e9d5ff",
     text: "#581c87",

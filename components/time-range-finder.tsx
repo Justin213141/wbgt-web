@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "./ui/card"
 import type { WeatherForecast } from "@/lib/types"
 import { CheckCircle, XCircle } from "lucide-react"
 import { formatDayLabel, formatTimeRange, parseApiDate } from "@/lib/utils"
-import { getWBGTZone, getWBGTZoneColor, msToKmh } from "@/lib/weather-utils"
+import { WBGT_ZONES, getWBGTZone, getWBGTZoneColor, msToKmh } from "@/lib/weather-utils"
 
 interface TimeRangeFinderProps {
   data: WeatherForecast[]
@@ -29,7 +29,7 @@ interface TimeWindow {
 }
 
 const MAX_WINDOWS = 2
-/** WBGT zone level from which an hour is listed under "Times to Avoid" (High Risk, 23 °C) */
+/** WBGT zone level from which an hour is listed under "Times to Avoid" (23 °C) */
 const AVOID_LEVEL = 2
 
 const isNum = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v)
@@ -169,9 +169,9 @@ export function TimeRangeFinder({ data }: TimeRangeFinderProps) {
   })
   const best = buildWindows(daytime, "best")
 
-  // Times to avoid: only hours at High Risk or worse, and never an hour already recommended
-  const highRisk = hours.filter(({ hour }) => isNum(hour.wbgt) && getWBGTZone(hour.wbgt).level >= AVOID_LEVEL)
-  const avoid = buildWindows(highRisk, "worst", best.used)
+  // Times to avoid: only hours from AVOID_LEVEL up, and never an hour already recommended
+  const hot = hours.filter(({ hour }) => isNum(hour.wbgt) && getWBGTZone(hour.wbgt).level >= AVOID_LEVEL)
+  const avoid = buildWindows(hot, "worst", best.used)
 
   return (
     <div className="grid gap-4 md:grid-cols-2">
@@ -204,7 +204,7 @@ export function TimeRangeFinder({ data }: TimeRangeFinderProps) {
           {avoid.windows.length > 0 ? (
             avoid.windows.map(w => <RangeCard key={w.start.getTime()} window={w} isBest={false} />)
           ) : (
-            <p className="text-sm text-muted-foreground">No high-risk hours in the next 48 hours</p>
+            <p className="text-sm text-muted-foreground">No hours at {WBGT_ZONES[AVOID_LEVEL].min}° WBGT or above in the next 48 hours</p>
           )}
         </CardContent>
       </Card>

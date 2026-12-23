@@ -5,10 +5,11 @@ import { TodayConditions } from "@/components/today-conditions"
 import { HourlyStrip } from "@/components/hourly-strip"
 import { ModelToggles } from "@/components/model-toggles"
 import { ModelFallbackNotice } from "@/components/model-fallback-notice"
-import useSWR from "swr"
-import { fetchObservations } from "@/lib/api"
+import { AssumptionsNotice } from "@/components/assumptions-notice"
+import { calculateObservationWbgt } from "@/lib/api"
 import { useActiveLocation } from "@/hooks/use-active-location"
 import { useForecastSeries, type ForecastRanges } from "@/hooks/use-forecast-series"
+import { useObservations } from "@/hooks/use-observations"
 import type { WeatherObservation, WeatherForecast } from "@/lib/types"
 import { Loader2 } from "lucide-react"
 import { parseApiDate, getSydneyHour, formatTimeRange } from "@/lib/utils"
@@ -93,15 +94,13 @@ function buildSummary(points: SummaryPoint[], rainHours: WeatherForecast[], rang
   }
 }
 
+const NO_OBSERVATIONS: WeatherObservation[] = []
+
 export default function TodayPage() {
   const { lat, lon } = useActiveLocation()
 
   // Observations for current conditions (most recent actual data)
-  const { data: observationsData } = useSWR<any>(
-    ["observations", lat, lon],
-    () => fetchObservations(lat, lon),
-    { refreshInterval: 60000 }
-  )
+  const { observations = NO_OBSERVATIONS, assumptions } = useObservations(lat, lon)
 
   // Forecast data, following the multi-model setting and the per-model toggles
   const {
@@ -118,24 +117,41 @@ export default function TodayPage() {
     modelWbgt,
   } = useForecastSeries(lat, lon)
 
-  const observations = useMemo<WeatherObservation[]>(() => {
-    if (Array.isArray(observationsData)) return observationsData
-    if (observationsData && typeof observationsData === "object" && Array.isArray(observationsData.observations)) {
-      return observationsData.observations
-    }
-    return []
-  }, [observationsData])
-
-  // Newest observation that is not in the future (fallback sources can include forecast hours)
-  // and is under 3 hours old; otherwise the Now card uses the forecast
+  // Newest observation with every reading WBGT needs, not in the future (fallback sources can
+  // include forecast hours) and under 3 hours old; otherwise the Now card uses the forecast.
+  // Observed sunlight lags behind the weather, so during the day a missing or zero reading is
+  // replaced by the forecast, and WBGT is recalculated from the value that is shown.
   const currentData = useMemo<WeatherObservation | null>(() => {
     const nowMs = Date.now()
     const ageHoursOf = (obs: WeatherObservation) => (nowMs - parseApiDate(stampOf(obs)).getTime()) / HOUR_MS
-    const newest = [...observations]
-      .sort((a, b) => parseApiDate(stampOf(b)).getTime() - parseApiDate(stampOf(a)).getTime())
-      .find(obs => ageHoursOf(obs) > -0.25)
-    return newest && ageHoursOf(newest) < 3 && isNum(newest.wbgt) ? newest : null
-  }, [observations])
+    const first = forecast[0]
+
+    const withForecastGaps = (obs: WeatherObservation): WeatherObservation => {
+      const hour = parseApiDate(stampOf(obs)).getHours()
+      const solarIsStale = hour >= 6 && hour < 19 && !(obs.solar_radiation > 0)
+      if (solarIsStale && first?.solar_radiation > 0) {
+        const filled: WeatherObservation = {
+          ...obs,
+          solar_radiation: first.solar_radiation,
+          direct_radiation: first.direct_radiation,
+          diffuse_radiation: first.diffuse_radiation,
+          solar_source: undefined,
+          solar_site: undefined,
+          cloud_cover: first.cloud_cover,
+        }
+        return { ...filled, wbgt: calculateObservationWbgt(filled, lat, lon, assumptions) }
+      }
+      return isNum(obs.cloud_cover) || !first ? obs : { ...obs, cloud_cover: first.cloud_cover }
+    }
+
+    return (
+      observations
+        .filter(obs => ageHoursOf(obs) > -0.25 && ageHoursOf(obs) < 3)
+        .sort((a, b) => ageHoursOf(a) - ageHoursOf(b))
+        .map(withForecastGaps)
+        .find(obs => isNum(obs.wbgt)) ?? null
+    )
+  }, [observations, forecast, lat, lon, assumptions])
 
   const isUsingObservation = currentData !== null
 
@@ -162,7 +178,9 @@ export default function TodayPage() {
     observations.forEach(o => {
       const time = parseApiDate(stampOf(o))
       if (time >= dayStart && time.getTime() <= now.getTime() + 0.25 * HOUR_MS) {
-        points.push({ time, wbgt: o.wbgt, temperature: o.temperature })
+        // The newest one as shown on the Now card, so today's peak is never below it
+        const { wbgt } = currentData && stampOf(currentData) === stampOf(o) ? currentData : o
+        points.push({ time, wbgt, temperature: o.temperature })
       }
     })
 
@@ -177,7 +195,7 @@ export default function TodayPage() {
     })
 
     return buildSummary(points, todayForecast, ranges)
-  }, [forecast, observations, ranges, isUsingObservation])
+  }, [forecast, observations, ranges, currentData, isUsingObservation])
 
   const tomorrowSummary = useMemo(() => {
     if (forecast.length === 0) return undefined
@@ -213,39 +231,20 @@ export default function TodayPage() {
     return { ...summary, peakAqi, peakAqiTime, iconDescriptor }
   }, [forecast, ranges])
 
-  // Now card: the observation, or the first forecast hour. During the day, stale (zero) observed
-  // solar from satellite lag is replaced by the forecast value.
+  // Now card: the observation, or the first forecast hour
   const displayCurrentData = useMemo<WeatherObservation | null>(() => {
+    if (currentData) return currentData
     const first = forecast[0]
-    const base: WeatherObservation | null =
-      currentData ??
-      (first
-        ? {
-            ...first,
-            timestamp: stampOf(first),
-            weather_source: undefined,
-            solar_source: undefined,
-            solar_site: undefined,
-            station: undefined,
-            station_name: undefined,
-          }
-        : null)
-    if (!base) return null
-
-    const stamp = stampOf(base)
-    const hour = stamp ? parseApiDate(stamp).getHours() : new Date().getHours()
-    const isDaytime = hour >= 6 && hour < 19
-    const solarIsStale = (base.solar_radiation ?? 0) === 0 && isDaytime
-    if (solarIsStale && first) {
-      return {
-        ...base,
-        solar_radiation: first.solar_radiation,
-        solar_source: undefined,
-        solar_site: undefined,
-        cloud_cover: first.cloud_cover,
-      }
+    if (!first) return null
+    return {
+      ...first,
+      timestamp: stampOf(first),
+      weather_source: undefined,
+      solar_source: undefined,
+      solar_site: undefined,
+      station: undefined,
+      station_name: undefined,
     }
-    return base
   }, [currentData, forecast])
 
   // Hourly strip: the NOW column takes the measured values when an observation is in use,
@@ -278,6 +277,8 @@ export default function TodayPage() {
 
   return (
     <PageContainer title="Today" description="Current conditions and 48-hour forecast">
+      <AssumptionsNotice />
+
       {hasError && (
         <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-destructive">
           Failed to load weather data. Please try again later.
