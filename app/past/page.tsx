@@ -3,11 +3,11 @@
 import { PageContainer } from "@/components/page-container"
 import { RecentDataTable } from "@/components/recent-data-table"
 import { TrendAnalysis } from "@/components/trend-analysis"
-import useSWR from "swr"
-import { fetchObservations } from "@/lib/api"
+import { AssumptionsNotice } from "@/components/assumptions-notice"
 import type { WeatherObservation } from "@/lib/types"
 import { Loader2 } from "lucide-react"
 import { useActiveLocation } from "@/hooks/use-active-location"
+import { useObservations } from "@/hooks/use-observations"
 import { formatTime, formatDayLabel, parseApiDate } from "@/lib/utils"
 
 const ROW_COUNT = 16
@@ -17,32 +17,13 @@ const obsTime = (o: WeatherObservation) => parseApiDate(o.timestamp || o.localTi
 export default function PastPage() {
   const location = useActiveLocation()
 
-  const { data: observations, error } = useSWR<WeatherObservation[]>(
-    ['recent-observations', location.lat, location.lon],
-    () => fetchObservations(location.lat, location.lon),
-    {
-      refreshInterval: 60000,
-    }
-  )
+  const { observations, error } = useObservations(location.lat, location.lon)
 
   const isLoading = !observations
   const hasError = error
 
-  let normalizedObservations: WeatherObservation[] = []
-  if (observations) {
-    if (Array.isArray(observations)) {
-      normalizedObservations = observations
-    } else if (typeof observations === "object" && "observations" in observations) {
-      normalizedObservations = Array.isArray((observations as any).observations)
-        ? (observations as any).observations
-        : []
-    } else {
-      normalizedObservations = [observations as WeatherObservation]
-    }
-  }
-
   // Newest first (sort a copy; the SWR data must not be mutated)
-  const recentData = [...normalizedObservations]
+  const recentData = [...(observations ?? [])]
     .sort((a, b) => obsTime(b).getTime() - obsTime(a).getTime())
     .slice(0, ROW_COUNT)
 
@@ -58,6 +39,8 @@ export default function PastPage() {
 
   return (
     <PageContainer title="Past" description={description}>
+      <AssumptionsNotice />
+
       {hasError && (
         <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-destructive">
           Failed to load recent weather data. Please try again later.

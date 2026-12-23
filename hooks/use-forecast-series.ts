@@ -5,7 +5,9 @@ import useSWR from "swr"
 import { useForecastModels } from "@/hooks/use-forecast-models"
 import { getModelDisplayName, hasOwnSolar, type ModelName, type NormalizedWeatherData } from "@/lib/model-fetcher"
 import { ENSEMBLE_MODELS } from "@/lib/model-preferences"
+import { useWbgtAssumptions } from "@/hooks/use-wbgt-assumptions"
 import { calculateKongWBGT } from "@/lib/kong-wbgt"
+import { DEFAULT_ASSUMPTIONS, type WbgtAssumptions } from "@/lib/wbgt-assumptions"
 import { fetchAirQuality, getAQIForTimestamp, type AirQualityData } from "@/lib/air-quality"
 import { calculateDewPoint, msToKmh } from "@/lib/weather-utils"
 import type { WeatherForecast, WeatherModelId } from "@/lib/types"
@@ -61,6 +63,16 @@ const spread = (values: number[], fallback: number): MetricRange => {
   return valid.length > 0 ? { min: Math.min(...valid), max: Math.max(...valid) } : { min: fallback, max: fallback }
 }
 
+/** Weather inputs to WBGT for one hour; direct and diffuse are the two parts of solar */
+interface WbgtInputs {
+  temperature: number
+  humidity: number
+  windSpeed: number
+  solar: number
+  direct: number
+  diffuse: number
+}
+
 const modelMeta = (name: string) => {
   const meta = ENSEMBLE_MODELS.find(m => m.name === name)
   return {
@@ -79,7 +91,8 @@ export function buildForecastSeries(
   multiModelEnabled: boolean,
   airQuality: AirQualityData | undefined,
   lat: number,
-  lon: number
+  lon: number,
+  assumptions: WbgtAssumptions = DEFAULT_ASSUMPTIONS
 ): ForecastSeries {
   if (models.length === 0) return { forecast: [], ranges: null, modelWbgt: [], activeModels: [] }
 
@@ -111,6 +124,32 @@ export function buildForecastSeries(
     values: [],
   }))
 
+  const wbgtOf = (w: WbgtInputs, timestamp: Date) =>
+    calculateKongWBGT(
+      {
+        temperature: w.temperature,
+        relativeHumidity: w.humidity,
+        windSpeed: w.windSpeed,
+        solarRadiation: w.solar,
+        // Without a split the engine estimates one from sun height
+        directRadiation: isNum(w.direct) ? w.direct : undefined,
+        diffuseRadiation: isNum(w.diffuse) ? w.diffuse : undefined,
+        latitude: lat,
+        longitude: lon,
+        timestamp,
+      },
+      assumptions
+    ).wbgt
+
+  const inputsAt = (model: NormalizedWeatherData, i: number): WbgtInputs => ({
+    temperature: model.temperature[i],
+    humidity: model.humidity[i],
+    windSpeed: model.windSpeed[i],
+    solar: model.solarRadiation[i],
+    direct: model.directRadiation[i],
+    diffuse: model.diffuseRadiation[i],
+  })
+
   const forecast = times.map((time, idx): WeatherForecast => {
     const key = hourKey(time)
     const timestamp = new Date(time)
@@ -122,15 +161,7 @@ export function buildForecastSeries(
         modelWbgt[m].values.push(null)
         return
       }
-      const { wbgt } = calculateKongWBGT({
-        temperature: model.temperature[mi],
-        relativeHumidity: model.humidity[mi],
-        windSpeed: model.windSpeed[mi],
-        solarRadiation: model.solarRadiation[mi],
-        latitude: lat,
-        longitude: lon,
-        timestamp,
-      })
+      const wbgt = wbgtOf(inputsAt(model, mi), timestamp)
       modelWbgt[m].values.push(isNum(wbgt) ? wbgt : null)
     })
 
@@ -139,25 +170,18 @@ export function buildForecastSeries(
     if (!multiModelEnabled) {
       const model = models[0]
       const mi = timeMaps[0].get(key) ?? idx
-      const temperature = model.temperature[mi]
-      const humidity = model.humidity[mi]
-      const wbgt = calculateKongWBGT({
-        temperature,
-        relativeHumidity: humidity,
-        windSpeed: model.windSpeed[mi],
-        solarRadiation: model.solarRadiation[mi],
-        latitude: lat,
-        longitude: lon,
-        timestamp,
-      }).wbgt
+      const inputs = inputsAt(model, mi)
+      const { temperature, humidity } = inputs
       return {
-        wbgt,
+        wbgt: wbgtOf(inputs, timestamp),
         temperature,
         humidity,
         timestamp: time,
         localTimestamp: time,
-        wind_speed_ms: model.windSpeed[mi],
-        solar_radiation: model.solarRadiation[mi],
+        wind_speed_ms: inputs.windSpeed,
+        solar_radiation: inputs.solar,
+        direct_radiation: inputs.direct,
+        diffuse_radiation: inputs.diffuse,
         uv_index: isNum(model.uvIndex[mi]) ? model.uvIndex[mi] : undefined,
         dew_point: calculateDewPoint(temperature, humidity),
         cloud_cover: model.cloudCover[mi],
@@ -172,13 +196,13 @@ export function buildForecastSeries(
     const temp: number[] = []
     const humidity: number[] = []
     const wind: number[] = []
-    const solar: number[] = []
+    const sunlight: WbgtInputs[] = []
     const uv: number[] = []
     const cloud: number[] = []
     const apparent: number[] = []
     const rain: number[] = []
     const dewPoints: number[] = []
-    const borrowedSolar: Record<string, number> = {}
+    const borrowedSunlight: Record<string, WbgtInputs> = {}
     let bomCloudCover = NaN
 
     models.forEach((model, m) => {
@@ -194,9 +218,9 @@ export function buildForecastSeries(
       // Only average solar from models with their own forecast: BOM carries Open-Meteo's
       // default blend and ICON carries ECMWF's
       if (hasOwnSolar(model.modelName)) {
-        solar.push(model.solarRadiation[mi])
+        sunlight.push(inputsAt(model, mi))
       } else {
-        borrowedSolar[model.modelName] = model.solarRadiation[mi]
+        borrowedSunlight[model.modelName] = inputsAt(model, mi)
       }
       // BOM's cloud cover is the default blend too
       if (model.modelName !== "bom_access") {
@@ -209,29 +233,33 @@ export function buildForecastSeries(
     // Fall back to borrowed solar/cloud when no model-specific value covers this hour (only
     // BOM and ICON selected, or a model run lagging); otherwise solar averages to NaN and
     // takes WBGT with it
-    if (!solar.some(isNum)) {
-      const borrowed = [borrowedSolar.icon_seamless, borrowedSolar.bom_access].find(isNum)
-      if (borrowed !== undefined) solar.push(borrowed)
+    if (!sunlight.some(s => isNum(s.solar))) {
+      const borrowed = [borrowedSunlight.icon_seamless, borrowedSunlight.bom_access].find(s => isNum(s?.solar))
+      if (borrowed) sunlight.push(borrowed)
     }
     if (!cloud.some(isNum) && isNum(bomCloudCover)) cloud.push(bomCloudCover)
 
     const avgTemp = average(temp)
     const avgHumidity = average(humidity)
     const avgWind = average(wind)
-    const avgSolar = average(solar)
+    const avgSolar = average(sunlight.map(s => s.solar))
+    const avgDirect = average(sunlight.map(s => s.direct))
+    const avgDiffuse = average(sunlight.map(s => s.diffuse))
     const avgUv = average(uv)
     const avgCloud = average(cloud)
     const avgRain = average(rain)
 
-    const wbgt = calculateKongWBGT({
-      temperature: avgTemp,
-      relativeHumidity: avgHumidity,
-      windSpeed: avgWind,
-      solarRadiation: avgSolar,
-      latitude: lat,
-      longitude: lon,
-      timestamp,
-    }).wbgt
+    const wbgt = wbgtOf(
+      {
+        temperature: avgTemp,
+        humidity: avgHumidity,
+        windSpeed: avgWind,
+        solar: avgSolar,
+        direct: avgDirect,
+        diffuse: avgDiffuse,
+      },
+      timestamp
+    )
     const dewPoint = calculateDewPoint(avgTemp, avgHumidity)
 
     ranges.wbgt.push(spread(modelWbgt.map(s => s.values[idx] ?? NaN), wbgt))
@@ -251,6 +279,8 @@ export function buildForecastSeries(
       localTimestamp: time,
       wind_speed_ms: avgWind,
       solar_radiation: avgSolar,
+      direct_radiation: avgDirect,
+      diffuse_radiation: avgDiffuse,
       uv_index: isNum(avgUv) ? avgUv : undefined,
       dew_point: dewPoint,
       cloud_cover: avgCloud,
@@ -275,6 +305,7 @@ export function buildForecastSeries(
  */
 export function useForecastSeries(lat: number, lon: number) {
   const modelState = useForecastModels(lat, lon)
+  const assumptions = useWbgtAssumptions()
 
   const { data: airQuality } = useSWR<AirQualityData>(
     ["air-quality-forecast", lat, lon],
@@ -283,8 +314,8 @@ export function useForecastSeries(lat: number, lon: number) {
   )
 
   const series = useMemo(
-    () => buildForecastSeries(modelState.models, modelState.multiModelEnabled, airQuality, lat, lon),
-    [modelState.models, modelState.multiModelEnabled, airQuality, lat, lon]
+    () => buildForecastSeries(modelState.models, modelState.multiModelEnabled, airQuality, lat, lon, assumptions),
+    [modelState.models, modelState.multiModelEnabled, airQuality, lat, lon, assumptions]
   )
 
   return { ...modelState, ...series, airQuality }

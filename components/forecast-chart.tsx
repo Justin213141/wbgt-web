@@ -212,7 +212,7 @@ export function ForecastChart({ data, title = "Forecast", subtitle }: ForecastCh
             <YAxis yAxisId="uv" orientation="right" hide domain={[0, 12]} />
             <YAxis yAxisId="aqi" orientation="right" hide domain={[0, 200]} />
 
-            {/* WBGT zone bands (Medium Risk and above) */}
+            {/* WBGT zone bands (Warm and above) */}
             {WBGT_ZONES.filter((zone) => zone.level >= 1).map((zone) => (
               <ReferenceArea
                 key={zone.level}

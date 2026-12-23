@@ -20,7 +20,14 @@ import {
   type ObservationResult
 } from './observation-fetcher'
 import { fetchARPANSAUV } from './arpansa-uv'
-import { fetchAirQuality, getAQIForTimestamp, type AirQualityData } from './air-quality'
+import { fetchAirQuality, getAQIForTimestamp } from './air-quality'
+import { DEFAULT_ASSUMPTIONS, type WbgtAssumptions } from './wbgt-assumptions'
+import { calculateDewPoint } from './weather-utils'
+import { parseApiDate } from './utils'
+import type { WeatherObservation } from './types'
+
+/** An observation as measured; WBGT is added by calculateObservationWbgt */
+export type ObservationReading = Omit<WeatherObservation, 'wbgt' | 'rain_chance' | 'uv_index'> & { uv_index?: number }
 
 // ============================================================================
 // API Endpoints
@@ -54,7 +61,7 @@ export async function fetchObservations(
   latOrKey?: number | string,
   lon?: number,
   options?: { targetDate?: Date }
-) {
+): Promise<ObservationReading[]> {
   // Handle SWR usage where key string is passed as first argument
   // When called by SWR, latOrKey will be the cache key string like "recent-observations"
   const lat = typeof latOrKey === 'number' ? latOrKey : DEFAULT_LOCATION.lat
@@ -73,102 +80,45 @@ export async function fetchObservations(
       })
     ])
 
-    // Transform to legacy format expected by the app, calculating WBGT for each observation
-    const observations = result.observations.map((obs: ObservationData) => {
-      // Handle potential NaN values with fallbacks
-      const temp = isNaN(obs.temperature) ? 20 : obs.temperature
-      const humidity = isNaN(obs.humidity) ? 50 : obs.humidity
-      const windSpeed = isNaN(obs.windSpeed) ? 0 : obs.windSpeed
-      const solarRad = isNaN(obs.solarRadiation) ? 0 : obs.solarRadiation
-      // Calculate dew point using Magnus formula if not provided
-      let dewPoint = obs.dewPoint
-      if (isNaN(dewPoint)) {
-        // Magnus formula: γ = ln(RH/100) + (b*T)/(c+T), Td = (c*γ)/(b-γ)
-        const b = 17.625
-        const c = 243.04
-        const gamma = Math.log(humidity / 100) + (b * temp) / (c + temp)
-        dewPoint = (c * gamma) / (b - gamma)
-      }
-      const pressure = isNaN(obs.pressure) ? 1013 : obs.pressure
+    // Missing readings stay NaN: the app shows "–" for them, and no WBGT for that time
+    return result.observations.map((obs: ObservationData): ObservationReading => {
+      const { temperature, humidity, solarRadiation } = obs
+      const dewPoint = isNaN(obs.dewPoint) ? calculateDewPoint(temperature, humidity) : obs.dewPoint
 
-      // Estimate cloud cover from solar radiation (BOM observations don't include it)
+      // Estimate cloud cover from solar radiation (BOM observations don't include it).
+      // Not possible at night or without a solar reading.
       // Extract hour from timestamp string to avoid timezone conversion issues
       // obs.time format: "2026-01-14T16:30:00+11:00" or "2026-01-14T16:30:00"
-      const hourMatch = obs.time.match(/T(\d{2}):/);
-      const hour = hourMatch ? parseInt(hourMatch[1], 10) : new Date(obs.time).getHours();
+      const hourMatch = obs.time.match(/T(\d{2}):/)
+      const hour = hourMatch ? parseInt(hourMatch[1], 10) : new Date(obs.time).getHours()
       const isNight = hour < 6 || hour > 19
-      let cloudCover = 50 // Default
-      if (!isNight && solarRad > 0) {
-        const maxExpectedSolar = 900
-        cloudCover = Math.max(0, Math.min(100, 100 - (solarRad / maxExpectedSolar) * 100))
-      } else if (!isNight && solarRad === 0) {
-        cloudCover = 100
-      }
-
-      // Get UV index from ARPANSA (current real-time measurement)
-      const uvIndex = arpansaResult?.currentUV ?? undefined
-
-      // Get Australian AQI for this hour
-      let airQuality: number | undefined = undefined
-      if (airQualityResult) {
-        const aqiForHour = getAQIForTimestamp(airQualityResult, obs.time)
-        if (aqiForHour) {
-          airQuality = aqiForHour.overall
-        }
-      }
-
-      // Get direct/diffuse radiation (with NaN handling)
-      const directRad = isNaN(obs.directRadiation) ? undefined : obs.directRadiation
-      const diffuseRad = isNaN(obs.diffuseRadiation) ? undefined : obs.diffuseRadiation
-
-      // Calculate WBGT for this observation
-      let wbgt = 0
-      let apparentTemp = temp
-      try {
-        const wbgtResult = calculateKongWBGT({
-          temperature: temp,
-          relativeHumidity: humidity,
-          windSpeed: windSpeed,
-          solarRadiation: solarRad,
-          directRadiation: directRad,
-          diffuseRadiation: diffuseRad,
-          latitude: lat,
-          longitude: longitude,
-          timestamp: new Date(obs.time)
-        })
-        wbgt = wbgtResult.wbgt
-        apparentTemp = wbgtResult.wetBulbTemp + (wbgtResult.globeTemp - wbgtResult.wetBulbTemp) * 0.5
-      } catch (e) {
-        console.warn('WBGT calculation failed for observation:', obs.time, e)
-      }
+      const maxExpectedSolar = 900
+      const cloudCover = isNight
+        ? NaN
+        : Math.max(0, Math.min(100, 100 - (solarRadiation / maxExpectedSolar) * 100))
 
       return {
         timestamp: obs.time,
         localTimestamp: obs.time,
-        temperature: temp,
-        humidity: humidity,
-        wind_speed: windSpeed,
-        wind_speed_ms: windSpeed,
+        temperature,
+        humidity,
+        wind_speed_ms: obs.windSpeed,
         dew_point: dewPoint,
-        solar_radiation: solarRad,
-        direct_radiation: isNaN(obs.directRadiation) ? 0 : obs.directRadiation,
-        diffuse_radiation: isNaN(obs.diffuseRadiation) ? 0 : obs.diffuseRadiation,
-        pressure: pressure,
+        solar_radiation: solarRadiation,
+        direct_radiation: isNaN(obs.directRadiation) ? undefined : obs.directRadiation,
+        diffuse_radiation: isNaN(obs.diffuseRadiation) ? undefined : obs.diffuseRadiation,
         weather_source: obs.source.weather,
         solar_source: obs.source.solar,
         solar_site: obs.source.solarSite,
-        pressure_source: obs.source.pressure,
         station: result.metadata.bomStation,
         station_name: result.metadata.bomStationName,
-        wbgt,
-        apparent_temp: apparentTemp,
         cloud_cover: cloudCover,
-        uv_index: uvIndex,
-        air_quality: airQuality
+        // UV index from ARPANSA (current real-time measurement)
+        uv_index: arpansaResult?.currentUV ?? undefined,
+        // Australian AQI for this hour
+        air_quality: airQualityResult ? getAQIForTimestamp(airQualityResult, obs.time)?.overall : undefined
       }
     })
-
-    return observations
   } catch (error) {
     console.warn('New observation fetcher failed, falling back to legacy API:', error)
 
@@ -178,7 +128,41 @@ export async function fetchObservations(
       throw new Error('Failed to fetch observations')
     }
     const result = await response.json()
-    return result.data || result
+    const observations = result.data || result
+    return Array.isArray(observations) ? observations : []
+  }
+}
+
+/**
+ * WBGT (°C) for one observation, or NaN when a reading it needs is missing.
+ *
+ * Kept apart from fetching so a change of assumptions needs no new request. It also replaces
+ * the ready-made value from the legacy API, which follows none of this app's assumptions.
+ */
+export function calculateObservationWbgt(
+  obs: ObservationReading,
+  lat: number,
+  lon: number,
+  assumptions: WbgtAssumptions = DEFAULT_ASSUMPTIONS
+): number {
+  try {
+    return calculateKongWBGT(
+      {
+        temperature: obs.temperature,
+        relativeHumidity: obs.humidity,
+        windSpeed: obs.wind_speed_ms,
+        solarRadiation: obs.solar_radiation,
+        directRadiation: obs.direct_radiation,
+        diffuseRadiation: obs.diffuse_radiation,
+        latitude: lat,
+        longitude: lon,
+        timestamp: parseApiDate(obs.timestamp || obs.localTimestamp)
+      },
+      assumptions
+    ).wbgt
+  } catch (e) {
+    console.warn('WBGT calculation failed for observation:', obs.timestamp, e)
+    return NaN
   }
 }
 

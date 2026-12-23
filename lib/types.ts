@@ -6,11 +6,13 @@ export interface WeatherObservation {
   dew_point: number // Celsius
   wind_speed_ms: number // meters per second
   solar_radiation: number // W/m²
+  direct_radiation?: number // W/m², the part of solar_radiation coming straight from the sun
+  diffuse_radiation?: number // W/m², the part scattered by sky and cloud
   cloud_cover: number // percentage
   uv_index: number
   wbgt: number // Celsius
-  esi: number // Environmental Stress Index
-  apparent_temp: number // Celsius (feels like)
+  esi?: number // Environmental Stress Index
+  apparent_temp?: number // Celsius (feels like), forecasts only
   rain_chance: number // percentage
   air_quality?: number // optional, only if it's a factor
   weather_source?: string // source of weather data (bom, openmeteo_forecast, openmeteo_archive)

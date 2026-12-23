@@ -1,17 +1,27 @@
 /**
  * Kong WBGT (Wet Bulb Globe Temperature) Calculation Engine
  *
- * Implementation of the Kong et al. method for estimating WBGT from standard
- * meteorological variables. This is a client-side calculation engine for use
- * in Next.js applications.
+ * Implementation of the Kong & Huber (2024) zero-iteration method for estimating
+ * WBGT from standard meteorological variables. This is a client-side calculation
+ * engine for use in Next.js applications.
  *
  * References:
- * - Kong, Q., & Huber, M. (2022). "Explicit calculations of wet-bulb globe
- *   temperature compared with wind tunnel measurements"
- * - ISO 7243:2017 - Heat stress assessment
+ * - Kong, Q., & Huber, M. (2024). "A New, Zero-Iteration Analytic Implementation of
+ *   Wet-Bulb Globe Temperature: Development, Validation, and Comparison With Other
+ *   Methods". GeoHealth, 8, e2024GH001068. https://doi.org/10.1029/2024GH001068
+ *   (globe: Eq. 9, natural wet bulb: Eq. 11, WBGT: Eq. 13)
+ * - Liljegren, J. C., et al. (2008). "Modeling the Wet Bulb Globe Temperature Using
+ *   Standard Meteorological Measurements". J. Occup. Environ. Hyg., 5(10), 645-655.
+ *   (the iterative model that Kong & Huber approximate)
+ * - ISO 7243:2017 - Heat stress assessment (150 mm globe; the papers use 50.8 mm)
+ *
+ * The adjustable assumptions (shade, minimum wind, ground surface, wind shelter) are in
+ * lib/wbgt-assumptions.ts.
  *
  * @module kong-wbgt
  */
+
+import { DEFAULT_ASSUMPTIONS, type WbgtAssumptions } from "./wbgt-assumptions";
 
 /**
  * Parameters for WBGT calculation
@@ -227,13 +237,16 @@ function calculateAirProperties(TaK: number, P_Pa: number): {
 
 /**
  * Calculate wind speed at 2m from wind speed at 10m using power law
+ *
+ * The minimum is the airflow of the runner's own movement, which is already at body height,
+ * so it is applied after the height conversion and shelter does not reduce it.
+ *
  * @param u10m - Wind speed at 10m height (m/s)
  * @returns Wind speed at 2m height (m/s)
  */
-function calculateWindAt2m(u10m: number): number {
-  const p = 0.15; // Power law exponent for flat terrain
-  const u2m = u10m * Math.pow(2 / 10, p);
-  return Math.max(0.13, u2m); // Minimum per Kong et al.
+function calculateWindAt2m(u10m: number, assumptions: WbgtAssumptions): number {
+  const weatherWind = u10m * Math.pow(2 / 10, assumptions.windExponent);
+  return Math.max(0.13, assumptions.minWindSpeed, weatherWind); // 0.13 m/s: Liljegren's lower limit
 }
 
 /**
@@ -244,6 +257,7 @@ function calculateWindAt2m(u10m: number): number {
  * @param diffuseRad - Diffuse radiation (W/m²)
  * @param ea - Actual vapor pressure (Pa)
  * @param zenithDeg - Solar zenith angle in degrees
+ * @param groundAlbedo - Share of shortwave reflected by the ground (0-1)
  */
 function calculateWickRadiation(
   Ta: number,
@@ -251,7 +265,8 @@ function calculateWickRadiation(
   directRad: number | undefined,
   diffuseRad: number | undefined,
   ea: number,
-  zenithDeg: number
+  zenithDeg: number,
+  groundAlbedo: number
 ): { SRw: number; LRw: number } {
   if (SRdown <= 0) {
     // Nighttime - only longwave
@@ -277,7 +292,7 @@ function calculateWickRadiation(
   }
 
   // Reflected shortwave from ground
-  const SRup = SRdown * RADIATION_CONSTANTS.SURFACE_ALBEDO;
+  const SRup = SRdown * groundAlbedo;
 
   // Atmospheric longwave
   const TaK = Ta + 273.15;
@@ -366,14 +381,13 @@ function calculateWickHeatTransferCoefficients(
  * temperature which includes radiation effects on the wick. This is the
  * physically correct Tnw for WBGT calculation.
  *
- * Reference: Kong, Q. & Huber, M. (2024). "Analytic estimates of wet-bulb
- * globe temperature" GeoHealth.
+ * Reference: Kong & Huber (2024), Eq. 11.
  *
  * @param Ta - Air temperature in °C
  * @param RH - Relative humidity (%)
  * @param SRw - Shortwave radiation on wick (W/m²)
  * @param LRw - Longwave radiation on wick (W/m²)
- * @param windSpeed - Wind speed at 10m (m/s)
+ * @param u2m - Wind speed at 2m (m/s)
  * @param P_hPa - Atmospheric pressure (hPa)
  * @returns Natural wet bulb temperature in °C
  */
@@ -382,7 +396,7 @@ function calculateKongNaturalWetBulb(
   RH: number,
   SRw: number,
   LRw: number,
-  windSpeed: number,
+  u2m: number,
   P_hPa: number = CONSTANTS.STANDARD_PRESSURE
 ): number {
   const TaK = Ta + 273.15;
@@ -394,9 +408,6 @@ function calculateKongNaturalWetBulb(
   // Calculate actual vapor pressure
   const eSatTa = calculateSaturationVaporPressure(Ta);
   const ea = (RH / 100) * eSatTa;
-
-  // Wind at 2m height (windSpeed already capped by caller)
-  const u2m = calculateWindAt2m(windSpeed);
 
   // Air properties
   const airProps = calculateAirProperties(TaK, P_Pa);
@@ -418,7 +429,8 @@ function calculateKongNaturalWetBulb(
   let Tnw = Ta + (radBalance - VPD) / denominator;
 
   // Physical constraints:
-  // 1. Natural wet bulb cannot exceed dry bulb temperature
+  // 1. Natural wet bulb is not allowed above air temperature. This cap is ours, not Kong &
+  //    Huber's: in strong sun and near-saturated air the real value can be slightly higher.
   Tnw = Math.min(Tnw, Ta);
 
   // 2. Natural wet bulb cannot be below dew point (thermodynamic limit)
@@ -649,24 +661,6 @@ function calculateSolarAltitude(
 const RADIATION_CONSTANTS = {
   /** Globe albedo (black globe absorbs most radiation) */
   GLOBE_ALBEDO: 0.05,
-  /**
-   * Surface albedo for urban running environments (dimensionless)
-   *
-   * Rationale: Based on comprehensive urban running surface analysis (Sydney Metro, 102 runs, 2 years)
-   *
-   * Surface distribution and albedo values:
-   * - 35.3% Macquarie Park footpaths: 0.16 (asphalt/concrete mix)
-   * - 17.6% Riverside paths: 0.17 (moist dark surfaces)
-   * - 13.7% Suburban streets: 0.16 (asphalt)
-   * - 12.7% Marsfield/Eastwood: 0.16 (asphalt)
-   * - 5.9% Sydney Olympic Park: 0.25 (concrete)
-   * - 3.9% Rhodes/Concord: 0.18 (mixed surfaces)
-   * - 2.0% Pyrmont/CBD: 0.22 (urban concrete)
-   * - 8.8% Other locations: 0.17-0.20 (mixed)
-   *
-   * Weighted average: 0.171, rounded to 0.18 for web application accuracy
-   */
-  SURFACE_ALBEDO: 0.18,
 } as const;
 
 /**
@@ -685,13 +679,15 @@ const RADIATION_CONSTANTS = {
  * @param directRad - Direct beam radiation (W/m²), optional
  * @param diffuseRad - Diffuse radiation (W/m²), optional
  * @param zenithDeg - Solar zenith angle in degrees
+ * @param groundAlbedo - Share of shortwave reflected by the ground (0-1)
  * @returns Shortwave radiation absorbed by globe (W/m²)
  */
 function calculateGlobeShortwave(
   SRdown: number,
   directRad: number | undefined,
   diffuseRad: number | undefined,
-  zenithDeg: number
+  zenithDeg: number,
+  groundAlbedo: number
 ): number {
   if (SRdown <= 0) return 0;
 
@@ -708,7 +704,7 @@ function calculateGlobeShortwave(
   }
 
   // Reflected radiation from ground
-  const SRup = SRdown * RADIATION_CONSTANTS.SURFACE_ALBEDO;
+  const SRup = SRdown * groundAlbedo;
 
   // Absorption factor: (1/2)(1 - αg)
   const absorptionFactor = 0.5 * (1 - RADIATION_CONSTANTS.GLOBE_ALBEDO);
@@ -736,6 +732,7 @@ function calculateGlobeShortwave(
  * @param directRad - Direct radiation (W/m²)
  * @param diffuseRad - Diffuse radiation (W/m²)
  * @param zenithDeg - Solar zenith angle in degrees
+ * @param groundAlbedo - Share of shortwave reflected by the ground (0-1)
  * @returns Object with SRg and LRg
  */
 function calculateGlobeRadiation(
@@ -744,7 +741,8 @@ function calculateGlobeRadiation(
   ea: number,
   directRad: number | undefined,
   diffuseRad: number | undefined,
-  zenithDeg: number
+  zenithDeg: number,
+  groundAlbedo: number
 ): { SRg: number; LRg: number } {
   const TaK = Ta + 273.15;
   const eaHpa = ea / 100;
@@ -761,7 +759,7 @@ function calculateGlobeRadiation(
   const LRg = 0.5 * CONSTANTS.GLOBE_EMISSIVITY * (LRdown + LRup);
 
   // Shortwave on globe
-  const SRg = calculateGlobeShortwave(SRdown, directRad, diffuseRad, zenithDeg);
+  const SRg = calculateGlobeShortwave(SRdown, directRad, diffuseRad, zenithDeg, groundAlbedo);
 
   return { SRg, LRg };
 }
@@ -844,10 +842,9 @@ function calculateKongBlackGlobe(
  *
  * @param Ta - Air temperature in °C
  * @param SR - Total solar radiation in W/m² (already zeroed if sun below horizon)
- * @param wind - Wind speed in m/s (already capped at 2.9 m/s minimum)
- * @param latitude - Latitude in decimal degrees
- * @param longitude - Longitude in decimal degrees
- * @param timestamp - Timestamp for solar angle calculation
+ * @param u2m - Wind speed at 2m in m/s
+ * @param zenithDeg - Solar zenith angle in degrees
+ * @param groundAlbedo - Share of shortwave reflected by the ground (0-1)
  * @param directRad - Direct beam radiation (W/m²), optional
  * @param diffuseRad - Diffuse radiation (W/m²), optional
  * @param RH - Relative humidity (%), optional for longwave calculation
@@ -856,30 +853,22 @@ function calculateKongBlackGlobe(
 function calculateGlobeTemperature(
   Ta: number,
   SR: number,
-  wind: number,
-  latitude: number,
-  longitude: number,
-  timestamp: Date,
+  u2m: number,
+  zenithDeg: number,
+  groundAlbedo: number,
   directRad?: number,
   diffuseRad?: number,
   RH: number = 50
 ): number {
-  // Calculate solar zenith angle using full NOAA algorithm
-  const utcOffset = determineUTCOffset(timestamp, longitude);
-  const zenithDeg = calculateSolarZenithAngleNOAA(latitude, longitude, timestamp, utcOffset);
-
   // Calculate vapor pressure for longwave calculation
   const eSatTa = calculateSaturationVaporPressure(Ta);
   const ea = (RH / 100) * eSatTa;
-
-  // Calculate wind at 2m (wind already capped by caller)
-  const u2m = calculateWindAt2m(wind);
 
   // Calculate heat transfer coefficients
   const { h_cg, h_rg } = calculateGlobeHeatTransferCoefficients(Ta, u2m);
 
   // Calculate radiation components (SRg returns 0 if SR <= 0)
-  const { SRg, LRg } = calculateGlobeRadiation(Ta, SR, ea, directRad, diffuseRad, zenithDeg);
+  const { SRg, LRg } = calculateGlobeRadiation(Ta, SR, ea, directRad, diffuseRad, zenithDeg, groundAlbedo);
 
   // Calculate globe temperature using Kong zero-iteration formula
   return calculateKongBlackGlobe(Ta, SRg, LRg, h_cg, h_rg);
@@ -902,10 +891,16 @@ function calculateGlobeTemperature(
  * - Tg = Black globe temperature
  * - Ta = Air temperature
  *
+ * Any missing (NaN) input gives a NaN result rather than an estimate from a stand-in value.
+ *
  * @param params - WBGT calculation parameters
+ * @param assumptions - Shade, minimum wind, ground surface and wind shelter
  * @returns WBGT result with component temperatures
  */
-export function calculateKongWBGT(params: WBGTParams): WBGTResult {
+export function calculateKongWBGT(
+  params: WBGTParams,
+  assumptions: WbgtAssumptions = DEFAULT_ASSUMPTIONS
+): WBGTResult {
   const {
     temperature,
     relativeHumidity,
@@ -935,9 +930,8 @@ export function calculateKongWBGT(params: WBGTParams): WBGTResult {
     throw new Error(`Solar radiation cannot be negative, got ${solarRadiation}`);
   }
 
-  // Apply minimum wind speed for realistic outdoor conditions
-  // This cap is applied once here and propagated to all calculations
-  const cappedWindSpeed = Math.max(2.9, windSpeed);
+  // Wind at body height, with the minimum applied once here for all calculations
+  const u2m = calculateWindAt2m(windSpeed, assumptions);
 
   // Calculate solar zenith angle
   const utcOffset = determineUTCOffset(timestamp, longitude);
@@ -945,7 +939,8 @@ export function calculateKongWBGT(params: WBGTParams): WBGTResult {
 
   // Handle sun below horizon
   const isSunAboveHorizon = zenithDeg <= 90;
-  const SRdown = isSunAboveHorizon ? solarRadiation : 0;
+  // Shade scales the total; the direct and diffuse values are only used as a ratio
+  const SRdown = isSunAboveHorizon ? solarRadiation * assumptions.sunExposure : 0;
   const directRad = isSunAboveHorizon ? directRadiation : 0;
   const diffuseRad = isSunAboveHorizon ? diffuseRadiation : 0;
 
@@ -960,7 +955,8 @@ export function calculateKongWBGT(params: WBGTParams): WBGTResult {
     directRad,
     diffuseRad,
     ea,
-    zenithDeg
+    zenithDeg,
+    assumptions.groundAlbedo
   );
 
   // Calculate full Kong natural wet bulb temperature
@@ -969,17 +965,16 @@ export function calculateKongWBGT(params: WBGTParams): WBGTResult {
     relativeHumidity,
     SRw,
     LRw,
-    cappedWindSpeed
+    u2m
   );
 
   // Calculate globe temperature
   const globeTemp = calculateGlobeTemperature(
     temperature,
     SRdown,
-    cappedWindSpeed,
-    latitude,
-    longitude,
-    timestamp,
+    u2m,
+    zenithDeg,
+    assumptions.groundAlbedo,
     directRad,
     diffuseRad,
     relativeHumidity
