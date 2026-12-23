@@ -8,7 +8,7 @@
 export interface WbgtAssumptions {
   /** Share of the sunlight that reaches the runner: 1 is full sun, 0 is full shade */
   sunExposure: number
-  /** Lowest wind used, m/s, on the 10 m scale that weather services report */
+  /** Lowest wind used, m/s, at body height (2 m): the airflow of the runner's own movement */
   minWindSpeed: number
   /** Share of sunlight the ground reflects (albedo, 0-1) */
   groundAlbedo: number
@@ -61,7 +61,7 @@ export const ASSUMPTION_CONTROLS: AssumptionControl[] = [
     key: "minWindSpeed",
     label: "Minimum wind",
     description:
-      "Moving creates its own breeze, so wind is never counted as calmer than your pace. The default is an easy run at 2.9 m/s. It is applied to wind on the 10 m scale used in weather reports.",
+      "Moving creates its own breeze, so wind is never counted as calmer than your pace. The default is an easy run at 2.9 m/s. It is compared with the wind at body height (2 m), after allowing for shelter.",
     options: [
       { value: 0, label: "Standing still", detail: "No minimum" },
       { value: 1.4, label: "Walking", detail: "5 km/h" },

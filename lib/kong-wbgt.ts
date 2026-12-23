@@ -238,16 +238,15 @@ function calculateAirProperties(TaK: number, P_Pa: number): {
 /**
  * Calculate wind speed at 2m from wind speed at 10m using power law
  *
- * The minimum stands for the airflow of the runner's own movement, so it is always scaled
- * with the default (open terrain) exponent: shelter slows the weather's wind, not the runner.
+ * The minimum is the airflow of the runner's own movement, which is already at body height,
+ * so it is applied after the height conversion and shelter does not reduce it.
  *
  * @param u10m - Wind speed at 10m height (m/s)
  * @returns Wind speed at 2m height (m/s)
  */
 function calculateWindAt2m(u10m: number, assumptions: WbgtAssumptions): number {
   const weatherWind = u10m * Math.pow(2 / 10, assumptions.windExponent);
-  const ownAirflow = assumptions.minWindSpeed * Math.pow(2 / 10, DEFAULT_ASSUMPTIONS.windExponent);
-  return Math.max(0.13, ownAirflow, weatherWind); // 0.13 m/s: Liljegren's lower limit
+  return Math.max(0.13, assumptions.minWindSpeed, weatherWind); // 0.13 m/s: Liljegren's lower limit
 }
 
 /**
