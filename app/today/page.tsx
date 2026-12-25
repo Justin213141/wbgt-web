@@ -6,7 +6,7 @@ import { HourlyStrip } from "@/components/hourly-strip"
 import { ModelToggles } from "@/components/model-toggles"
 import { ModelFallbackNotice } from "@/components/model-fallback-notice"
 import { AssumptionsNotice } from "@/components/assumptions-notice"
-import { calculateObservationWbgt } from "@/lib/api"
+import { pickCurrentObservation } from "@/lib/current-conditions"
 import { useActiveLocation } from "@/hooks/use-active-location"
 import { useForecastSeries, type ForecastRanges } from "@/hooks/use-forecast-series"
 import { useObservations } from "@/hooks/use-observations"
@@ -117,41 +117,11 @@ export default function TodayPage() {
     modelWbgt,
   } = useForecastSeries(lat, lon)
 
-  // Newest observation with every reading WBGT needs, not in the future (fallback sources can
-  // include forecast hours) and under 3 hours old; otherwise the Now card uses the forecast.
-  // Observed sunlight lags behind the weather, so during the day a missing or zero reading is
-  // replaced by the forecast, and WBGT is recalculated from the value that is shown.
-  const currentData = useMemo<WeatherObservation | null>(() => {
-    const nowMs = Date.now()
-    const ageHoursOf = (obs: WeatherObservation) => (nowMs - parseApiDate(stampOf(obs)).getTime()) / HOUR_MS
-    const first = forecast[0]
-
-    const withForecastGaps = (obs: WeatherObservation): WeatherObservation => {
-      const hour = parseApiDate(stampOf(obs)).getHours()
-      const solarIsStale = hour >= 6 && hour < 19 && !(obs.solar_radiation > 0)
-      if (solarIsStale && first?.solar_radiation > 0) {
-        const filled: WeatherObservation = {
-          ...obs,
-          solar_radiation: first.solar_radiation,
-          direct_radiation: first.direct_radiation,
-          diffuse_radiation: first.diffuse_radiation,
-          solar_source: undefined,
-          solar_site: undefined,
-          cloud_cover: first.cloud_cover,
-        }
-        return { ...filled, wbgt: calculateObservationWbgt(filled, lat, lon, assumptions) }
-      }
-      return isNum(obs.cloud_cover) || !first ? obs : { ...obs, cloud_cover: first.cloud_cover }
-    }
-
-    return (
-      observations
-        .filter(obs => ageHoursOf(obs) > -0.25 && ageHoursOf(obs) < 3)
-        .sort((a, b) => ageHoursOf(a) - ageHoursOf(b))
-        .map(withForecastGaps)
-        .find(obs => isNum(obs.wbgt)) ?? null
-    )
-  }, [observations, forecast, lat, lon, assumptions])
+  // The Now card's observation; when null, the card uses the first forecast hour
+  const currentData = useMemo<WeatherObservation | null>(
+    () => pickCurrentObservation(observations, forecast, lat, lon, assumptions),
+    [observations, forecast, lat, lon, assumptions]
+  )
 
   const isUsingObservation = currentData !== null
 

@@ -4,12 +4,8 @@ import type { ReactNode } from "react"
 import { AssumptionSettings } from "@/components/assumption-settings"
 import { PageContainer } from "@/components/page-container"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { DEFAULT_ASSUMPTIONS } from "@/lib/wbgt-assumptions"
-import { WBGT_SAMPLES, sampleWbgt } from "@/lib/wbgt-samples"
+import { WORKED_EXAMPLE as example, WORKED_EXAMPLE_RESULT as exampleResult } from "@/lib/wbgt-example"
 import { WBGT_ZONES, type WBGTZoneDefinition } from "@/lib/weather-utils"
-
-const example = WBGT_SAMPLES[0]
-const exampleResult = sampleWbgt(example, DEFAULT_ASSUMPTIONS)
 
 const COMPONENTS = [
   {
