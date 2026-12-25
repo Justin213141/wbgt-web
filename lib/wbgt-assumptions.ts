@@ -22,7 +22,10 @@ export const DEFAULT_ASSUMPTIONS: WbgtAssumptions = {
   sunExposure: 1,
   // 2.9 m/s is an easy running pace (5:45/km): moving through still air still makes a breeze
   minWindSpeed: 2.9,
-  // Weighted average of the surfaces run on around Sydney (102 runs over two years) was 0.171
+  // Distance-weighted average of the owner's two usual routes: 0.20 on suburban footpaths and
+  // 0.155 on riverside shared paths. Estimated Dec 2026 from GPS tracks matched to
+  // OpenStreetMap surfaces, weighted by how much of the reflected light at globe height (1.1 m)
+  // comes from the path and how much from the grass beside it. Good to about 0.04.
   groundAlbedo: 0.18,
   windExponent: 0.15,
 }
@@ -73,12 +76,13 @@ export const ASSUMPTION_CONTROLS: AssumptionControl[] = [
     key: "groundAlbedo",
     label: "Ground surface",
     description:
-      "Pale ground reflects more sunlight up at you. The default is a mix of footpaths, streets and riverside paths. Only reflection is modelled: dark surfaces also heat up and radiate, which is not counted, so asphalt can be hotter than shown.",
+      "Pale ground reflects more sunlight up at you. The default is the mix on our usual runs. Path values include the grass beside them and are estimates, good to about 4 points either way. Only reflection is modelled: dark surfaces also heat up and radiate, which is not counted, so asphalt can be hotter than shown.",
     options: [
-      { value: 0.1, label: "Asphalt", detail: "Reflects 10%" },
-      { value: 0.18, label: "Mixed paths", detail: "Reflects 18%" },
-      { value: 0.25, label: "Grass", detail: "Reflects 25%" },
-      { value: 0.4, label: "Sand, pale concrete", detail: "Reflects 40%" },
+      { value: 0.1, label: "Asphalt road", detail: "Reflects 10%" },
+      { value: 0.15, label: "Riverside shared path", detail: "Reflects 15%" },
+      { value: 0.18, label: "Usual mix", detail: "Reflects 18%" },
+      { value: 0.2, label: "Suburban footpaths", detail: "Reflects 20%" },
+      { value: 0.23, label: "Grass oval", detail: "Reflects 23%" },
     ],
   },
   {
