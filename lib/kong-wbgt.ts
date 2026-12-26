@@ -18,6 +18,8 @@
  * The adjustable assumptions (shade, minimum wind, ground surface, wind shelter) are in
  * lib/wbgt-assumptions.ts.
  *
+ * The About page writes these equations out (components/wbgt-method.tsx): change both together.
+ *
  * @module kong-wbgt
  */
 
