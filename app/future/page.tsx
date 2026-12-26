@@ -30,7 +30,7 @@ export default function FuturePage() {
   const chartData = forecast.filter((_, index) => index % 3 === 0)
 
   return (
-    <PageContainer title="Future" description="48-hour forecast">
+    <PageContainer title="Future" description="3-day forecast">
       <AssumptionsNotice />
 
       {hasError && (
@@ -56,13 +56,13 @@ export default function FuturePage() {
         <div className="space-y-4">
           <ModelFallbackNotice selectedModels={selectedModels} models={successfulModels} />
 
-          <ForecastChart data={chartData} title="48-Hour Forecast" subtitle="3-hourly" />
+          <ForecastChart data={chartData} title="3-Day Forecast" subtitle="3-hourly" />
 
           <TimeRangeFinder data={forecast} />
 
           <HourlyForecastTable
             data={forecast}
-            title="48-Hour Detailed Forecast"
+            title="3-Day Detailed Forecast"
             intervalHours={3}
             ranges={ranges}
           />

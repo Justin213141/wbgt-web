@@ -51,8 +51,8 @@ export function WbgtEffect({ assumptions }: { assumptions: WbgtAssumptions }) {
     const now = pickCurrentObservation(observations, forecast, lat, lon, assumptions) ?? forecast[0]
     return [
       { label: "Now", weather: now },
-      { label: "In 3 h", weather: forecastInHours(forecast, 3) },
-      { label: "In 6 h", weather: forecastInHours(forecast, 6) },
+      { label: "+3hr", weather: forecastInHours(forecast, 3) },
+      { label: "+6hr", weather: forecastInHours(forecast, 6) },
     ].map(({ label, weather }) => ({
       label,
       weather,

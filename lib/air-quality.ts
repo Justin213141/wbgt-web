@@ -162,7 +162,7 @@ export async function fetchAirQuality(
       timezone: 'GMT',
       // Include history so the current local hour is covered before 00:00 UTC (11:00 AEDT)
       past_days: '1',
-      forecast_days: '3',
+      forecast_days: '4', // from 00:00 UTC today, to cover the 72-hour forecast
       domains: 'cams_global'
     })
 
