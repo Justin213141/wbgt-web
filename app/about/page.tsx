@@ -1,11 +1,9 @@
-"use client"
-
 import type { ReactNode } from "react"
 import { AssumptionSettings } from "@/components/assumption-settings"
+import { WbgtMethod } from "@/components/wbgt-method"
 import { PageContainer } from "@/components/page-container"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { WORKED_EXAMPLE as example, WORKED_EXAMPLE_RESULT as exampleResult } from "@/lib/wbgt-example"
-import { WBGT_ZONES, type WBGTZoneDefinition } from "@/lib/weather-utils"
 
 const COMPONENTS = [
   {
@@ -62,13 +60,18 @@ const SOURCES = [
       "Liljegren et al. (2008), Modeling the Wet Bulb Globe Temperature Using Standard Meteorological Measurements, Journal of Occupational and Environmental Hygiene",
     note: "the full model it simplifies",
   },
+  {
+    href: "https://doi.org/10.1175/JAMC-D-11-0143.1",
+    title:
+      "Stull (2011), Wet-Bulb Temperature from Relative Humidity and Air Temperature, Journal of Applied Meteorology and Climatology",
+    note: "the starting wet bulb in step 6",
+  },
+  {
+    href: "https://gml.noaa.gov/grad/solcalc/calcdetails.html",
+    title: "NOAA Solar Calculator, calculation details",
+    note: "the sun position in step 2",
+  },
 ]
-
-function zoneRange({ min, max }: WBGTZoneDefinition): string {
-  if (!Number.isFinite(min)) return `Below ${max}°`
-  if (!Number.isFinite(max)) return `${min}° and above`
-  return `${min}° to ${max}°`
-}
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -116,55 +119,10 @@ export default function AboutPage() {
               ))}
             </dl>
           </div>
-
-          <div>
-            <h3 className="font-semibold">Zones</h3>
-            <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-              {WBGT_ZONES.map(zone => (
-                <li
-                  key={zone.level}
-                  className="rounded-lg px-3 py-2"
-                  style={{ backgroundColor: zone.bg, color: zone.text }}
-                >
-                  <div className="font-semibold">{zone.label}</div>
-                  <div>{zoneRange(zone)}</div>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2 max-w-prose text-muted-foreground">
-              These come from personal running experience, not from a published heat-safety standard.
-            </p>
-          </div>
         </Section>
 
         <Section title="How we estimate it">
-          <p className="max-w-prose">
-            Almost no weather station measures WBGT, so we calculate what the instruments would read from ordinary
-            weather data.
-          </p>
-          <ol className="max-w-prose list-decimal space-y-2 pl-5">
-            <li>
-              <strong>Collect the weather.</strong> Forecasts use temperature, humidity and wind from the Bureau of
-              Meteorology, or the average of the models you have switched on. Observations use the nearest Bureau
-              station.
-            </li>
-            <li>
-              <strong>Add the sunlight.</strong> Forecast sunlight comes from Open-Meteo. Observed sunlight comes from
-              satellite, then from a ground sensor within 30 km in NSW, then from the forecast. We use both the total
-              and how much is direct sun rather than light scattered by sky and cloud.
-            </li>
-            <li>
-              <strong>Work out the sun&rsquo;s height</strong> for the place and time, which sets how direct sun strikes
-              the globe and wick.
-            </li>
-            <li>
-              <strong>Balance the heat.</strong> For the globe and the wet wick, we find the temperature at which heat
-              gained from sun and surroundings equals heat lost to wind, evaporation and radiation.
-            </li>
-            <li>
-              <strong>Combine them</strong> in the 70/20/10 mix above.
-            </li>
-          </ol>
+          <WbgtMethod />
 
           <div className="rounded-lg bg-muted p-4">
             <h3 className="font-semibold">Worked example: {example.name.toLowerCase()}</h3>
