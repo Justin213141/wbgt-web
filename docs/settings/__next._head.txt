@@ -3,6 +3,6 @@
 4:I[70764,["/wbgt-web/_next/static/chunks/78c44206dd336e72.js","/wbgt-web/_next/static/chunks/7519de145de27631.js"],"MetadataBoundary"]
 5:"$Sreact.suspense"
 7:I[14563,["/wbgt-web/_next/static/chunks/78c44206dd336e72.js","/wbgt-web/_next/static/chunks/7519de145de27631.js"],"IconMark"]
-0:{"buildId":"Q_UTK-ojfE2fk48W_Pr9J","rsc":["$","$1","h",{"children":[null,["$","$L2",null,{"children":"$@3"}],["$","div",null,{"hidden":true,"children":["$","$L4",null,{"children":["$","$5",null,{"name":"Next.Metadata","children":"$@6"}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"loading":null,"isPartial":false}
+0:{"buildId":"S8ZCKiVFqw39IjF7N3u1c","rsc":["$","$1","h",{"children":[null,["$","$L2",null,{"children":"$@3"}],["$","div",null,{"hidden":true,"children":["$","$L4",null,{"children":["$","$5",null,{"name":"Next.Metadata","children":"$@6"}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"loading":null,"isPartial":false}
 3:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#ffffff"}]]
 6:[["$","title","0",{"children":"Settings · WBGT Dashboard"}],["$","meta","1",{"name":"description","content":"Heat stress (WBGT) monitoring and forecasts for running in NSW"}],["$","link","2",{"rel":"icon","href":"/wbgt-web/icon.svg?icon.98420c66.svg","sizes":"any","type":"image/svg+xml"}],["$","$L7","3",{}]]
