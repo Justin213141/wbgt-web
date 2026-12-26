@@ -38,7 +38,7 @@ export interface ModelWbgtSeries {
 }
 
 export interface ForecastSeries {
-  /** Hourly forecast from the current hour, up to 48 hours */
+  /** Hourly forecast from the current hour, up to FORECAST_HOURS */
   forecast: WeatherForecast[]
   /** Model-spread ranges; null unless more than one model is averaged */
   ranges: ForecastRanges | null
@@ -47,7 +47,8 @@ export interface ForecastSeries {
   activeModels: WeatherModelId[]
 }
 
-const MAX_HOURS = 48
+/** Forecast length: 3 days, as far as the BOM worker goes, so every model covers every hour */
+export const FORECAST_HOURS = 72
 const HOUR_MS = 3_600_000
 const hourKey = (t: string) => Math.round(new Date(t).getTime() / HOUR_MS) * HOUR_MS
 
@@ -99,7 +100,7 @@ export function buildForecastSeries(
   // Reference times start at the current hour. BOM already starts there; Open-Meteo models
   // include past_days history, so this keeps index 0 ("NOW") correct whichever model leads.
   const currentHourEpoch = Math.floor(Date.now() / HOUR_MS) * HOUR_MS
-  const times = models[0].times.filter(t => new Date(t).getTime() >= currentHourEpoch).slice(0, MAX_HOURS)
+  const times = models[0].times.filter(t => new Date(t).getTime() >= currentHourEpoch).slice(0, FORECAST_HOURS)
 
   // Align models by timestamp, not array index: BOM starts at the current hour while
   // Open-Meteo models start at 00:00 UTC of the previous day

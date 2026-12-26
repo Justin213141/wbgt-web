@@ -204,7 +204,7 @@ export function TimeRangeFinder({ data }: TimeRangeFinderProps) {
           {avoid.windows.length > 0 ? (
             avoid.windows.map(w => <RangeCard key={w.start.getTime()} window={w} isBest={false} />)
           ) : (
-            <p className="text-sm text-muted-foreground">No hours at {WBGT_ZONES[AVOID_LEVEL].min}° WBGT or above in the next 48 hours</p>
+            <p className="text-sm text-muted-foreground">No hours at {WBGT_ZONES[AVOID_LEVEL].min}° WBGT or above in the next {data.length} hours</p>
           )}
         </CardContent>
       </Card>

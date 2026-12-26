@@ -292,7 +292,8 @@ function buildSupplementalDataUrl(lat: number, lon: number): string {
     hourly: 'shortwave_radiation_instant,direct_radiation_instant,diffuse_radiation_instant,cloud_cover',
     timezone: 'GMT',
     past_days: '3',
-    forecast_days: '3'
+    // Counts from 00:00 UTC today, so 3 would end before BOM's 72 hours do
+    forecast_days: '4'
   })
 
   return `https://api.open-meteo.com/v1/forecast?${params.toString()}`
