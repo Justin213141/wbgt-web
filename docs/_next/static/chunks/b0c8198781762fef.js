@@ -1,0 +1,1 @@
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,66230,e=>{"use strict";var t=e.i(37894),u=e.i(69706);function o(){let e=(0,t.useRouter)();return(0,u.useEffect)(()=>{e.replace("/today")},[e]),null}e.s(["default",()=>o])}]);
