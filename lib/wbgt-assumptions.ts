@@ -79,9 +79,9 @@ export const ASSUMPTION_CONTROLS: AssumptionControl[] = [
       "Pale ground reflects more sunlight up at you. The default is the mix on our usual runs. Path values include the grass beside them and are estimates, good to about 4 points either way. Only reflection is modelled: dark surfaces also heat up and radiate, which is not counted, so asphalt can be hotter than shown.",
     options: [
       { value: 0.1, label: "Asphalt road", detail: "Reflects 10%" },
-      { value: 0.15, label: "Riverside shared path", detail: "Reflects 15%" },
+      { value: 0.15, label: "Riverside shared path", detail: "Reflects 15%, e.g. Meadowbank" },
       { value: 0.18, label: "Usual mix", detail: "Reflects 18%" },
-      { value: 0.2, label: "Suburban footpaths", detail: "Reflects 20%" },
+      { value: 0.2, label: "Suburban footpaths", detail: "Reflects 20%, e.g. Epping" },
       { value: 0.23, label: "Grass oval", detail: "Reflects 23%" },
     ],
   },
